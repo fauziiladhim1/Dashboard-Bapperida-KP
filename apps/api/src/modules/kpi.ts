@@ -60,8 +60,9 @@ const layoutSchema = z.object({
     sub: z.string().trim().max(300).optional(),
     delta: z.string().trim().max(300).optional(),
     legend: z.string().trim().max(300).optional(),
-    // Penempatan isi kartu: angka & grafik berdampingan, bertumpuk, atau grafik di atas (auto = ikut lebar kartu).
-    arrange: z.enum(['auto', 'side', 'stack', 'chartFirst']).optional(),
+    // Penempatan isi kartu: angka & grafik berdampingan, bertumpuk, atau grafik di atas (auto = ikut lebar kartu);
+    // hero/donut/panorama = template seperti kartu Penduduk Miskin, Tutupan Lahan, dan Rencana Pola Ruang.
+    arrange: z.enum(['auto', 'side', 'stack', 'chartFirst', 'hero', 'donut', 'panorama']).optional(),
     caption: z.string().trim().max(300).optional(),
   })).max(100).refine((c) => new Set(c.map((x) => x.key)).size === c.length, { message: 'Kartu ganda di tata letak' }),
 });

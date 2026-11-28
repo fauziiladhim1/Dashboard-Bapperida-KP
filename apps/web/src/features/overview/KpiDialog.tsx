@@ -330,6 +330,8 @@ type Arrange = NonNullable<LayoutCard['arrange']>;
 
 const PLACEMENTS: { id: Arrange; icon: typeof MagicWand }[] = [
   { id: 'auto', icon: MagicWand }, { id: 'side', icon: LayoutColumns }, { id: 'stack', icon: LayoutRows }, { id: 'chartFirst', icon: LayoutHeader },
+  // Template kartu bawaan: Penduduk Miskin, Tutupan Lahan, Rencana Pola Ruang.
+  { id: 'hero', icon: ChartLine }, { id: 'donut', icon: ChartPie }, { id: 'panorama', icon: ChartTreemap },
 ];
 
 /**

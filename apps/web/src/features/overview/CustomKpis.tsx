@@ -10,8 +10,8 @@ import type { CustomKpi, KpiMeasure, Layer, StatRow } from '@/lib/types';
 import { seriOf } from '@/lib/year-range';
 import { ToolBtn } from './layout';
 import { useStats } from './use-stats';
-import { Kpi, LEGEND_BOX, LEGEND_TITLE, MiniDonut, pickChart, RankBars, Spark } from './widgets';
-import { ColumnBars, TablePanel, TreemapPanel } from './panels';
+import { HeroKpi, Kpi, LEGEND_BOX, LEGEND_TITLE, MiniDonut, pickChart, RankBars, Spark } from './widgets';
+import { ColumnBars, DonutTable, TablePanel, TreemapPanel } from './panels';
 
 /** Nilai satu baris statistik sesuai ukuran KPI. */
 const valueOf = (r: StatRow, k: CustomKpi) =>
@@ -110,7 +110,7 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
       <div className={LEGEND_BOX}>
         <p className={LEGEND_TITLE}>{legend(t(kind === 'treemap' ? 'kpi.compBy' : k.sort === 'asc' ? 'kpi.bottom' : k.sort === 'label' ? 'kpi.per' : 'kpi.top', { by: byLabel }))}</p>
         {kind === 'column' ? <ColumnBars items={sorted} format={format} />
-          : kind === 'treemap' ? <TreemapPanel items={sorted} total={total} format={format} />
+          : kind === 'treemap' ? <TreemapPanel items={sorted} total={total} format={format} className={style.arrange === 'panorama' ? 'h-64' : undefined} />
           : <TablePanel items={sorted} total={total} format={format} by={byLabel} additive={additive(k.measure)} />}
       </div>
     )
@@ -139,6 +139,21 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
   const d = prevY && lastY ? lastY.value - prevY.value : 0;
   const sign = d > 0 ? '+' : '';
   const delta = d ? { text: t('ov.kpiYoY', { delta: `${sign}${format(d)} (${sign}${pct(d, prevY!.value)}%)`, tahun: prevY!.key }), up: d > 0, bad: k.warn ? d > 0 : d < 0 } : undefined;
+  const sub = layer && [kind === 'line' && upTo.length ? `${layer.name}, ${upTo.at(-1)!.label}` : layer.name, k.whereField && `${whereLabel}: ${k.whereEq}`].filter(Boolean).join(', ');
+  const head = { tone: k.warn ? 'bad' as const : undefined, icon: ICON[k.measure], label: k.label, value: q.data ? figure : null, format,
+    loading: q.loading, to: layer ? to(layer.slug) : undefined, delta, sub };
+  // Template "Sorotan" (kartu Penduduk Miskin): angka besar + grafik utama di kiri, grafik kedua (mis. tren) di kanan.
+  if (style.arrange === 'hero') return (
+    <HeroKpi {...head} extra={chart} caption={chart2 ? t('kpi.trendBy', { by: by2Label }) : undefined}>
+      {chart2 && parts2.length > 0 && (k.chart2 === 'line'
+        ? <Spark className="h-40" labels={fmtCompact} points={parts2.map((p) => ({ label: p.label, value: p.value }))} />
+        : <RankBars items={parts2.map((p, i) => ({ ...p, color: rankColor(k.warn, parts2.length - 1 - i) }))} format={format} />)}
+    </HeroKpi>
+  );
+  // Template "Donut + Tabel" (kartu Tutupan Lahan): total di tengah donut, angka utama tidak diulang di atasnya.
+  if (style.arrange === 'donut' && additive(k.measure) && sorted.length) return (
+    <Kpi {...head} bare><DonutTable items={sorted} total={total} format={format} by={byLabel} center={layer?.name} /></Kpi>
+  );
   return (
     <Kpi tone={k.warn ? 'bad' : undefined} icon={ICON[k.measure]} label={k.label} value={q.data ? figure : null} format={format}
       loading={q.loading} to={layer ? to(layer.slug) : undefined} delta={delta}

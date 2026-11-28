@@ -147,8 +147,10 @@ export function Kpi({ icon, label, children, to, wide, bare, foot, ...figure }: 
     side: '@md:flex-row @md:items-start @md:gap-8 flex-col',
     stack: 'flex-col',
     chartFirst: 'flex-col-reverse',
+    // Template khusus KPI kustom; di kartu Kpi biasa = bertumpuk (rincian selebar kartu).
+    hero: 'flex-col', donut: 'flex-col', panorama: 'flex-col',
   }[arrange];
-  const fig = { auto: '@2xl:w-56 @2xl:shrink-0', side: '@md:w-56 @md:shrink-0', stack: '', chartFirst: '' }[arrange];
+  const fig = { auto: '@2xl:w-56 @2xl:shrink-0', side: '@md:w-56 @md:shrink-0', stack: '', chartFirst: '', hero: '', donut: '', panorama: '' }[arrange];
   return (
     <Card className="card-pad @container h-full gap-4">
       <KpiHead icon={icon} label={label} to={to} />
@@ -166,6 +168,7 @@ export function Kpi({ icon, label, children, to, wide, bare, foot, ...figure }: 
 /** Penempatan kartu hero: angka kiri + grafik kanan (bawaan), bertumpuk, atau grafik di atas. */
 const HERO_ARRANGE = {
   auto: 'flex-col lg:flex-row lg:items-stretch', side: 'flex-col lg:flex-row lg:items-stretch', stack: 'flex-col', chartFirst: 'flex-col-reverse lg:flex-row-reverse lg:items-stretch',
+  hero: 'flex-col lg:flex-row lg:items-stretch', donut: 'flex-col', panorama: 'flex-col',
 } as const;
 
 /**

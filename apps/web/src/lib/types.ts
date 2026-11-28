@@ -90,7 +90,7 @@ export type LayoutCard = { key: string; span: 4 | 5 | 6 | 7 | 8 | 12; hidden: bo
   /** Template baris angka (seperti teks Tableau dengan field): `{nama}` diisi angka terkini dari data. */
   sub?: string; delta?: string; legend?: string; caption?: string;
   /** Penempatan isi kartu KPI: berdampingan, bertumpuk, grafik di atas; `auto`/kosong = ikut lebar kartu. */
-  arrange?: 'auto' | 'side' | 'stack' | 'chartFirst' };
+  arrange?: 'auto' | 'side' | 'stack' | 'chartFirst' | 'hero' | 'donut' | 'panorama' };
 
 export type StatRow = { key: string | null; count: number; lengthKm: number; areaHa: number; value?: number | null };
 

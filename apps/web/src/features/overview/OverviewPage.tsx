@@ -280,7 +280,9 @@ export default function OverviewPage() {
   const dialogSpan = cardsNow.find((c) => c.key === dialogKey)?.span ?? 4;
   /** Lebar dari builder = lebar kartu di grid. Pengganti kartu bawaan menempati posisinya; KPI baru lainnya setelah KPI kustom terakhir. */
   const dialogCard = cardsNow.find((c) => c.key === dialogKey);
-  const dialogArrange = dialogCard?.arrange;
+  // Template kartu bawaan dibuka dengan tata letak yang meniru kartu aslinya (bila belum diatur sendiri).
+  const TPL_ARRANGE: Record<string, NonNullable<LayoutCard['arrange']>> = { hero: 'hero', tutupan: 'donut', pola: 'panorama' };
+  const dialogArrange = dialogCard?.arrange ?? (kpiDialog?.replaces ? TPL_ARRANGE[kpiDialog.replaces] : undefined);
   /** Ukuran & penempatan dari builder = tata letak kartu. Pengganti kartu bawaan menempati posisinya. */
   const saveKpiCard = (id: number, span: BoardEntry['span'], arrange: NonNullable<LayoutCard['arrange']>) => {
     const key = `kpi:${id}`;
