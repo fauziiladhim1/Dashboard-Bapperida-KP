@@ -92,7 +92,8 @@ describe('layers', () => {
     const viewer = await loginAs('viewer');
     const fields = [{ key: 'nama', label: 'Nama', type: 'text', required: true }, { key: 'jenis', label: 'Jenis', type: 'select', options: ['SD', 'SMP'] }];
     const l = (await agent.post(`${API}/layers`).send({ ...newLayer, slug: 'uji-field', fields, style: { color: '#13579b', classField: 'jenis' } }).expect(201)).body;
-    const pt = { type: 'Point', coordinates: [110.16, -7.86] };
+    // Di luar poligon WATES (dibuat features.test): kecamatan/kalurahan tak terisi otomatis, hasil tak bergantung urutan file.
+    const pt = { type: 'Point', coordinates: [110.25, -7.95] };
     const f = (await agent.post(`${API}/layers/uji-field/features`).send({ properties: { nama: 'A', jenis: 'SD', lama: 'impor' }, geometry: pt }).expect(201)).body;
 
     // Field kelas warna tidak boleh disembunyikan; field biasa boleh, datanya tetap.

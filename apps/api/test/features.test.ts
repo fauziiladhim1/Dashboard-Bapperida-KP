@@ -17,6 +17,19 @@ beforeAll(async () => {
 });
 
 describe('features CRUD', () => {
+  // Angka Ringkasan & KPI dibaca dari /stats: tambah, ubah, hapus fitur harus langsung tercermin di sana (tanpa cache).
+  it('statistik ikut berubah setelah fitur ditambah, diubah, dan dihapus', async () => {
+    const count = async () => (await viewer.get(`${API}/stats/layers/pju?nogroup=1`).expect(200)).body.reduce((n: number, r: { count: number }) => n + r.count, 0);
+    const led = async () => (await viewer.get(`${API}/stats/layers/pju?by=jenis_lampu`).expect(200)).body.find((r: { key: string }) => r.key === 'LED')?.count ?? 0;
+    const [n0, led0] = [await count(), await led()];
+    const { body } = await editor.post(`${API}/layers/pju/features`).send({ properties: { nama: 'Tes Statistik', jenis_lampu: 'HPL' }, geometry: { type: 'Point', coordinates: [110.16, -7.86] } }).expect(201);
+    expect(await count()).toBe(n0 + 1);
+    await editor.patch(`${API}/features/${body.id}`).send({ properties: { jenis_lampu: 'LED' } }).expect(200);
+    expect(await led()).toBe(led0 + 1);
+    await editor.delete(`${API}/features/${body.id}`).expect(204);
+    expect(await count()).toBe(n0);
+  });
+
   it('membuat, membaca, mengubah, menghapus fitur jalan', async () => {
     const created = await editor.post(`${API}/layers/jalan-kabupaten/features`)
       .send({ properties: { nama_ruas: 'Jl. Wates', fungsi: 'Jalan Lokal Primer (JLP)', kondisi: 'Baik', panjang_km: 6 }, geometry: road }).expect(201);

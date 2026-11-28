@@ -3,7 +3,7 @@ import { ArrowRotateLeft, Check, Copy, Magnifier, Pencil, Picture, TrashBin } fr
 import { Button, buttonVariants, Input, Label, ListBox, NumberField, Select, TextArea } from '@heroui/react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Map, MapGeoJSON, MapMarker, MarkerContent, useMap } from '@/components/ui/map';
-import { endpoints } from '@/lib/api';
+import { endpoints, refreshData } from '@/lib/api';
 import { addVertex, type DrawProblem } from '@/lib/draw';
 import { parseGeometryText, toWkt, WKT_EXAMPLE } from '@/lib/geometry';
 import { activeFields, KULON_PROGO_CENTER } from '@/lib/layer-style';
@@ -165,7 +165,9 @@ export function FeatureDialog({ layer, featureId, readOnly, onClose, onSaved, dr
     },
   });
 
-  const refreshFeature = () => qc.invalidateQueries({ queryKey: ['feature', featureId] });
+  // Foto mengubah lebih dari detail fitur: kolom Dokumentasi tabel, popup peta, dan lonceng peringatan (urgensi foto).
+  // Detail fitur ini ditunggu; query lain dimuat ulang di latar.
+  const refreshFeature = () => refreshData(qc, ['feature']);
   const updateMeta = useMutation({
     mutationFn: ({ id, meta }: { id: number; meta: MediaMeta }) => endpoints.updateMedia(id, meta),
     onSuccess: refreshFeature,

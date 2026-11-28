@@ -100,6 +100,7 @@ describe('tata letak Ringkasan', () => {
     // Tampilan kartu: judul/catatan/ikon/warna tersimpan; ikon hanya nama ikon atau PNG base64 (bukan SVG/URL).
     const styled = [{ key: 'pju', span: 4, hidden: false, title: 'Lampu jalan', note: 'Sumber: Dishub', icon: 'g:Bulb', tone: 'warning', foot: 'Data per Desember' },
       { key: 'hazard', span: 5, hidden: false, footOff: true, sub: '{jenis}: {pct} wilayah', arrange: 'stack' },
+      { key: 'tutupan', span: 12, hidden: false, arrange: 'donut' },
       { key: 'util', span: 4, hidden: false, icon: 'data:image/png;base64,iVBORw0KGgo=', tone: '#2563EB' }];
     await editor.put(`${API}/kpi/layout`).send({ cards: styled }).expect(200);
     expect((await viewer.get(`${API}/kpi/layout`).expect(200)).body.cards).toEqual(styled);

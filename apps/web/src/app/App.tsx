@@ -43,7 +43,8 @@ export function preloadPage(pathname: string) {
 
 export const createQueryClient = () => {
   const client: QueryClient = new QueryClient({
-    defaultOptions: { queries: { staleTime: 60_000, refetchOnWindowFocus: false, retry: 1 } },
+    // Kembali ke tab = data > 60 dtk dimuat ulang: perubahan pengguna lain (data, KPI, tata letak) ikut tampil.
+    defaultOptions: { queries: { staleTime: 60_000, refetchOnWindowFocus: true, retry: 1 } },
     // Sesi habis di tengah jalan -> kembali ke halaman login.
     queryCache: new QueryCache({ onError: (e) => onSessionError(e) }),
     mutationCache: new MutationCache({ onError: (e) => onSessionError(e) }),
