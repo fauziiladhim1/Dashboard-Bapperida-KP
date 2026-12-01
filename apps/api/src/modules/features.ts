@@ -1,4 +1,5 @@
 import shpwrite from '@mapbox/shp-write';
+import { isDeepStrictEqual } from 'node:util';
 import { valueError } from '../lib/field-types.js';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
@@ -68,6 +69,9 @@ const assertDrawable = async (sql: Sql, layer: Layer, geometry: Geometry) => {
 };
 
 /** Validasi atribut terhadap skema field layer. Atribut tambahan dari SHP tetap disimpan. */
+/** Kelas yang boleh dipilih tangan untuk ruas SK (Belum Disurvei hanya hasil hitung). */
+export const KONDISI_MANUAL = ['Baik', 'Sedang', 'Rusak Ringan', 'Rusak Berat'];
+
 export const validateProperties = (layer: Layer, props: Props, partial = false): Props => {
   const errors: string[] = [];
   for (const f of layer.fields) {
@@ -81,6 +85,11 @@ export const validateProperties = (layer: Layer, props: Props, partial = false):
     }
     const err = valueError(f, v);
     if (err) errors.push(err);
+  }
+  // Kondisi manual ruas SK (migrasi 032) bukan field layer: dicek di sini agar nilai di luar kelas kondisi ditolak.
+  const manual = props.kondisi_manual;
+  if (layer.slug === JALAN_SLUG && manual !== undefined && manual !== null && manual !== '' && !KONDISI_MANUAL.includes(String(manual))) {
+    errors.push(`kondisi_manual harus salah satu: ${KONDISI_MANUAL.join(', ')}`);
   }
   if (errors.length) throw new HttpError(400, errors.join('; '));
   return props;
@@ -140,7 +149,29 @@ const write = (res: Response, chunk: string) =>
   res.write(chunk) ? Promise.resolve() : new Promise<void>((resolve) => res.once('drain', resolve));
 
 /** Atribut ruas SK yang diturunkan dari tabel survei (ruas_props); tidak pernah disimpan ke fitur. */
-const DERIVED = ['kondisi', 'baik_km', 'sedang_km', 'rusak_ringan_km', 'rusak_berat_km', 'tahun_survei'];
+const DERIVED = ['kondisi', 'kondisi_survei', 'baik_km', 'sedang_km', 'rusak_ringan_km', 'rusak_berat_km', 'tahun_survei'];
+/**
+ * Kembalikan satu perubahan atribut (entri log `update`) ke nilai sebelumnya. Hanya kunci yang diubah perubahan itu
+ * (ada di `after` dan berbeda dari `before`); kunci yang sejak itu diubah lagi tidak ditimpa (dilaporkan `conflicts`).
+ * Kunci yang belum ada sebelumnya dihapus (mis. keputusan uji coba kembali "belum diputuskan").
+ * ponytail: hanya atribut; geometri lama tidak dicatat di log, jadi perubahan bentuk tidak bisa dikembalikan dari sini.
+ */
+export const revertProps = (current: Props, before: Props, after: Props) => {
+  // Kosong (tidak ada) = null: kunci yang dihapus dicatat null di `after`, jadi bisa dikembalikan lagi (ulangi).
+  const eq = (a: unknown, b: unknown) => isDeepStrictEqual(a ?? null, b ?? null);
+  const next: Props = { ...current };
+  const conflicts: string[] = [];
+  let changed = 0;
+  for (const k of Object.keys(after)) {
+    if (eq(after[k], before[k])) continue;
+    if (!eq(current[k], after[k])) { conflicts.push(k); continue; }
+    if (before[k] === undefined || before[k] === null) delete next[k];
+    else next[k] = before[k];
+    changed++;
+  }
+  return { next, changed, conflicts };
+};
+
 const ownProps = (slug: string, p: Props): Props => (slug === JALAN_SLUG ? Object.fromEntries(Object.entries(p).filter(([k]) => !DERIVED.includes(k))) : p);
 
 /** `tahun`: kondisi ruas SK dari survei terakhir <= tahun (tanpa tahun = survei terbaru). */
@@ -254,7 +285,9 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
         SELECT DISTINCT ON (l.slug, label, m.value, f.properties->>'kecamatan') f.id, l.slug, l.name AS layer,
           coalesce(l.style->'classes'->>(f.properties->>(l.style->>'classField')), l.style->>'color') AS color,
           -- Nama objek/kelas lebih dulu; kalurahan terakhir karena sudah tampil sebagai atribut cocok/kecamatan.
-          coalesce(f.properties->>'nama', f.properties->>'nama_ruas', f.properties->>'name', f.properties->>'pola_ruang',
+          -- Field kelas layer (mis. geosite) sesuai labelKey di web: tanpa ini geosite berlabel nama kalurahannya.
+          coalesce(f.properties->>'nama', f.properties->>'nama_ruas', f.properties->>'name',
+                   nullif(f.properties->>(l.style->>'classField'), ''), f.properties->>'pola_ruang',
                    f.properties->>'kelas', f.properties->>'jenis', f.properties->>'kalurahan', '#' || f.id) AS label,
           f.properties->>'kecamatan' AS kecamatan, m.key AS match_key, m.value AS match_value,
           ST_X(ST_PointOnSurface(f.geom)) AS lng, ST_Y(ST_PointOnSurface(f.geom)) AS lat
@@ -405,6 +438,45 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
     if (body.geometry && derivesWilayah(layer)) await fillWilayah(sql, id);
     await audit(sql, req, 'update', 'feature', id, { before: current.properties, after: properties, geometry: Boolean(body.geometry), tahunData: body.tahunData });
     res.json(await loadFeature(sql, id));
+  });
+
+  // Urungkan/ulangi dari Log Aktivitas: kembalikan atribut ke sebelum satu perubahan. Hasilnya dicatat sebagai `update`
+  // biasa (dengan `revertOf`), jadi mengembalikan entri itu lagi = ulangi (redo).
+  router.post('/features/revert/:id', editor, async (req, res) => {
+    const { id: logId } = idParam.parse(req.params);
+    const [log] = await sql<{ action: string; entityId: string | null; detail: { before?: Props; after?: Props; ids?: number[] } | null }[]>`
+      SELECT action, entity_id, detail FROM audit_logs WHERE id = ${logId} AND entity = 'feature'`;
+    // Tambah ↔ hapus (tempat sampah) saling membatalkan; hasilnya dicatat sebagai aksi biasa + `revertOf`.
+    // Hapus permanen & unggahan mode ganti tidak bisa dibatalkan (datanya sudah tidak ada).
+    const TRASH: Record<string, 'trash' | 'restore'> = { create: 'trash', restore: 'trash', 'bulk-restore': 'trash', delete: 'restore', 'bulk-delete': 'restore' };
+    const op = log && TRASH[log.action];
+    if (op) {
+      const ids = log.detail?.ids ?? (log.entityId ? [Number(log.entityId)] : []);
+      const rows = await sql<{ id: string; layerId: number; properties: Props }[]>`
+        UPDATE features_all SET deleted_at = ${op === 'trash' ? sql`now()` : sql`NULL`}, deleted_by = ${op === 'trash' ? req.user!.id : null}::int
+        WHERE id = ANY(${ids}::bigint[]) AND deleted_at IS ${op === 'trash' ? sql`NULL` : sql`NOT NULL`} RETURNING id, layer_id, properties`;
+      if (!rows.length) throw new HttpError(409, op === 'trash' ? 'Fitur sudah dihapus' : 'Fitur sudah dipulihkan atau dihapus permanen');
+      const bulk = ids.length > 1 || !log.entityId;
+      const action = `${bulk ? 'bulk-' : ''}${op === 'trash' ? 'delete' : 'restore'}`;
+      const [layer] = await sql<{ slug: string }[]>`SELECT slug FROM layers WHERE id = ${rows[0]!.layerId}`;
+      await audit(sql, req, action, 'feature', bulk ? null : rows[0]!.id,
+        bulk ? { layer: layer!.slug, ids: rows.map((r) => Number(r.id)), revertOf: logId } : { ...rows[0]!.properties, revertOf: logId });
+      res.json({ count: rows.length, conflicts: [] });
+      return;
+    }
+    if (log?.action !== 'update' || !log.detail?.after || !log.detail.before) throw new HttpError(400, 'Entri log ini tidak bisa dibatalkan');
+    const id = Number(log.entityId);
+    const current = await loadFeature(sql, id);
+    const layer = await getLayer(sql, current.slug);
+    assertWritable(layer);
+    const own = ownProps(layer.slug, current.properties);
+    const { next, changed, conflicts } = revertProps(own, log.detail.before, log.detail.after);
+    if (!changed) throw new HttpError(409, conflicts.length ? `Atribut ${conflicts.join(', ')} sudah diubah lagi sejak itu; ubah manual` : 'Tidak ada yang perlu dikembalikan');
+    const properties = validateProperties(layer, next);
+    await sql`UPDATE features SET properties = ${sql.json(properties)}::jsonb, updated_by = ${req.user!.id}, updated_at = now() WHERE id = ${id}`;
+    const removed = Object.fromEntries(Object.keys(own).filter((k) => !(k in properties)).map((k) => [k, null]));
+    await audit(sql, req, 'update', 'feature', id, { before: own, after: { ...properties, ...removed }, geometry: false, revertOf: logId });
+    res.json({ feature: await loadFeature(sql, id), conflicts });
   });
 
   // Hapus = soft delete: fitur pindah ke tempat sampah (deleted_at), foto tetap di disk, bisa dipulihkan dari tab Terhapus.

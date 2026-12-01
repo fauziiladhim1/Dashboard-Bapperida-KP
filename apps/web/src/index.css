@@ -172,6 +172,8 @@
   /* MapLibre memaksa Helvetica (CSS tanpa layer, menang atas @layer); samakan dengan font aplikasi. */
   .maplibregl-map {
     font-family: inherit !important;
+    /* Layar "Ctrl + scroll" (z-index 99999) & kontrol peta terkurung di dalam peta: tak menimpa topbar sticky (z-30) saat digulir. */
+    isolation: isolate;
   }
   .maplibregl-popup-content {
     @apply bg-transparent! shadow-none! p-0! rounded-none!;

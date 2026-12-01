@@ -2,7 +2,7 @@ import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'reac
 import { ArrowUpFromSquare, ChartColumn } from '@gravity-ui/icons';
 import { Button, Input, Label, TextArea } from '@heroui/react';
 import { AppModal } from '@/components/common/AppModal';
-import { CARD_ICONS, CardStyleProvider, TONES, type CardStyle, type Slot, type TextSlot } from '@/components/common/card-style';
+import { CARD_ICONS, CardStyleProvider, TONES, type CardStyle, type Choice, type Slot, type TextSlot } from '@/components/common/card-style';
 import { TemplateInput } from '@/components/common/TemplateInput';
 import { ColorField } from '@/components/common/ColorField';
 import { toastError } from '@/lib/notify';
@@ -40,11 +40,15 @@ const TONE_KEYS = Object.keys(TONES) as (keyof typeof TONES)[];
  * Tampilan satu kartu Ringkasan: judul & catatan pengganti, ikon (pilihan atau unggahan), warna chip ikon. Data kartu
  * (angka, grafik) tidak berubah; isian kosong = teks bawaan.
  */
-export function CardStyleDialog({ label, value, texts = {}, preview, span, onRecipe, onSave, onClose }: {
+export function CardStyleDialog({ label, value, texts = {}, foot, choices = [], preview, span, onRecipe, onSave, onClose }: {
   /** Judul bawaan kartu (placeholder). */
   label: string; value: CardStyle;
   /** Baris angka kartu yang bisa diedit (template bawaan + field angka terkini). */
   texts?: Partial<Record<Slot, TextSlot>>;
+  /** Keterangan bawah bawaan kartu (isi awal kolomnya). */
+  foot?: string;
+  /** Templat kartu bawaan tanpa builder data: penempatan isi (mis. tabel/daftar Keterpaparan) dan topik grafik Tren. */
+  choices?: Choice[];
   /** Buka builder data & grafik (sumber layer, ukuran, rincian, bentuk grafik). */
   onRecipe?: () => void;
   /** Isi kartu sungguhan untuk pratinjau langsung: ikut berubah saat judul, catatan, ikon, atau warna diganti. */
@@ -54,7 +58,11 @@ export function CardStyleDialog({ label, value, texts = {}, preview, span, onRec
   onSave: (s: CardStyle) => void; onClose: () => void;
 }) {
   const t = useT();
-  const [s, setS] = useState<CardStyle>(value);
+  // Kolom teks langsung berisi teks kartu yang tampil sekarang (judul + template baris angka), bukan kosong:
+  // editor mengubah teks yang ada. Teks yang tidak diubah tetap disimpan sebagai bawaan (ikut bahasa & data).
+  const defaults: CardStyle = { title: label, foot, ...Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.def])) };
+  const [s, setS] = useState<CardStyle>(() => ({ ...value, title: value.title || label, foot: value.foot || foot,
+    ...Object.fromEntries((Object.keys(texts) as Slot[]).map((k) => [k, value[k] || texts[k]!.def])) }));
   const set = (p: CardStyle) => setS((x) => ({ ...x, ...p }));
   const upload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -64,11 +72,12 @@ export function CardStyleDialog({ label, value, texts = {}, preview, span, onRec
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    // Isian kosong tidak disimpan: kartu kembali memakai teks/ikon bawaan.
-    onSave({ title: s.title?.trim() || undefined, note: s.note?.trim() || undefined, icon: s.icon || undefined, tone: s.tone && s.tone !== 'accent' ? s.tone : undefined,
-      foot: s.footOff ? undefined : s.foot?.trim() || undefined, footOff: s.footOff || undefined,
-      sub: s.sub?.trim() || undefined, delta: s.delta?.trim() || undefined, legend: s.legend?.trim() || undefined, caption: s.caption?.trim() || undefined,
-      arrange: s.arrange });
+    // Isian kosong atau sama dengan bawaan tidak disimpan: kartu tetap memakai teks/ikon bawaan.
+    const own = (k: 'title' | 'foot' | Slot) => { const v = s[k]?.trim(); return v && v !== defaults[k] ? v : undefined; };
+    onSave({ title: own('title'), note: s.note?.trim() || undefined, icon: s.icon || undefined, tone: s.tone && s.tone !== 'accent' ? s.tone : undefined,
+      foot: s.footOff ? undefined : own('foot'), footOff: s.footOff || undefined,
+      sub: own('sub'), delta: own('delta'), legend: own('legend'), caption: own('caption'),
+      arrange: s.arrange, topic: s.topic });
   };
   const choice = (on: boolean) => cn('grid h-9 place-items-center rounded-lg border transition-colors',
     on ? 'border-accent bg-accent/10 text-accent' : 'border-separator text-muted hover:border-accent/50 hover:text-heading');
@@ -78,7 +87,7 @@ export function CardStyleDialog({ label, value, texts = {}, preview, span, onRec
     <AppModal size="xl" title={t('style.title')} description={t('style.desc')} onClose={onClose}
       // Aksi di footer modal: tetap terlihat walau isi digulir. Tombol submit terhubung ke form lewat `form`.
       footer={<>
-        <Button variant="tertiary" className="mr-auto" onPress={() => setS({})}>{t('style.reset')}</Button>
+        <Button variant="tertiary" className="mr-auto" onPress={() => setS(defaults)}>{t('style.reset')}</Button>
         <Button variant="tertiary" onPress={onClose}>{t('common.cancel')}</Button>
         <Button type="submit" form="card-style">{t('common.save')}</Button>
       </>}>
@@ -146,6 +155,22 @@ export function CardStyleDialog({ label, value, texts = {}, preview, span, onRec
               </div>
               <p className="text-xs text-muted">{t('style.uploadHint')}</p>
             </fieldset>
+
+            {/* Templat kartu bawaan: pilihan pertama = bawaan (disimpan kosong). */}
+            {choices.map((c) => {
+              const cur = s[c.field] ?? c.items[0]!.id;
+              return (
+                <div key={c.field} role="radiogroup" aria-label={c.label} className="flex flex-col gap-2">
+                  <p className="text-sm font-medium text-heading">{c.label}</p>
+                  {c.items.map((a, i) => (
+                    <button key={a.id} type="button" role="radio" aria-checked={cur === a.id}
+                      onClick={() => set({ [c.field]: i === 0 ? undefined : a.id })} className={cn(choice(cur === a.id), 'justify-items-start px-3 text-left text-xs')}>
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
 
             {/* Warna: lima nada tema + "Warna Lain"; pemilih warna lengkap hanya dibuka untuk warna lain, agar dialog tidak memanjang. */}
             <div className="flex flex-col gap-3">

@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '@/app/App';
 import { PolaRuang, squarify } from '@/features/overview/widgets';
 import { PrefsProvider } from '@/lib/prefs';
-import { LAYERS } from './utils';
 
 describe('squarify', () => {
   it('kotak mengisi wadah tanpa sisa, luas sebanding nilai', () => {
@@ -18,16 +17,16 @@ describe('squarify', () => {
 });
 
 describe('PolaRuang', () => {
-  it('7 kelas terluas + Lainnya, porsi persen, kunci kosong dibuang', () => {
-    const rows = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map((key, i) => ({ key, count: 1, lengthKm: 0, areaHa: 100 - i * 10 }));
+  it('5 kelas terluas + Lainnya, porsi persen, kunci kosong dibuang', () => {
+    const rows = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map((key, i) => ({ key, label: key, value: 100 - i * 10, color: '#16A34A' }));
     render(<QueryClientProvider client={createQueryClient()}><PrefsProvider><MemoryRouter>
-      <PolaRuang rows={[...rows, { key: null, count: 1, lengthKm: 0, areaHa: 50 }]} layer={LAYERS.find((l) => l.slug === 'penggunaan-lahan')} />
+      <PolaRuang parts={[...rows, { key: '', label: 'Tanpa Kelas', value: 50, color: '#999999' }]} />
     </MemoryRouter></PrefsProvider></QueryClientProvider>);
     const list = screen.getByRole('list', { name: 'Rencana Pola Ruang' });
     const items = within(list).getAllByRole('listitem');
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(6);
     expect(items[0]).toHaveTextContent('A');
-    expect(items.at(-1)).toHaveTextContent('Lainnya');
+    expect(items.at(-1)).toHaveTextContent('Lainnya (4)');
     expect(screen.getByRole('link', { name: /Rencana pola ruang/i })).toHaveAttribute('href', '/peta?layer=penggunaan-lahan');
   });
 });

@@ -15,7 +15,9 @@ export const fakeMap = {
     this.handlers = this.handlers.filter((h) => !(h.event === event && h.fn === fn));
   },
   fire(event: string, payload: unknown = {}, layer?: string) {
-    for (const h of this.handlers.filter((h) => h.event === event && (layer === undefined || h.layer === layer))) h.fn(payload);
+    // Event mouse MapLibre selalu membawa lngLat; tes yang tak peduli posisi geografis cukup mengirim `point`.
+    const e = payload && typeof payload === 'object' && !('lngLat' in payload) ? { lngLat: { lng: 110.16, lat: -7.85 }, ...payload } : payload;
+    for (const h of this.handlers.filter((h) => h.event === event && (layer === undefined || h.layer === layer))) h.fn(e);
   },
   getCanvas() {
     return this.canvas;
@@ -81,3 +83,12 @@ export const MapMarker = ({ children, longitude, latitude }: Children & { longit
 );
 export const MarkerContent = ({ children }: Children) => <>{children}</>;
 export const MapGeoJSON = () => <div data-testid="geojson" />;
+
+/** Pengganti ScaleControl MapLibre (yang asli membaca transform peta sungguhan): cukup elemen skala kosong. */
+class FakeScale {
+  options: unknown;
+  constructor(options: unknown) { this.options = options; }
+  onAdd() { return Object.assign(document.createElement('div'), { className: 'maplibregl-ctrl-scale' }); }
+  onRemove() {}
+}
+export const loadMapLibre = async () => ({ ScaleControl: FakeScale });

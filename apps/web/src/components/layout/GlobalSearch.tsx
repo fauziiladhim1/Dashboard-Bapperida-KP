@@ -63,7 +63,9 @@ export function GlobalSearch({ className }: { className?: string }) {
   // Hanya layer sumber berisi data yang bisa jadi filter (layer turunan berbagi fitur dengan sumbernya).
   const sources = useMemo(() => (layers.data ?? []).filter((l) => !l.sourceLayerId && l.featureCount > 0 && l.slug !== 'batas-administrasi'), [layers.data]);
   const ready = q.length >= 2;
-  const { data } = useQuery({ queryKey: ['search', q, layer], queryFn: () => endpoints.search(q, layer), enabled: ready, placeholderData: keepPreviousData });
+  const { data, isFetching } = useQuery({ queryKey: ['search', q, layer], queryFn: () => endpoints.search(q, layer), enabled: ready, placeholderData: keepPreviousData });
+  // Ketikan belum terkirim (debounce) atau hasil masih dimuat: "Memuat…", bukan "Tidak ditemukan" yang lalu berganti hasil.
+  const waiting = text.trim() !== q || isFetching;
 
   const nq = norm(q);
   const menu = ready && !layer ? NAV.filter((n) => (!n.roles || can(me, ...n.roles)) && norm(t(n.label)).includes(nq)) : [];
@@ -116,7 +118,7 @@ export function GlobalSearch({ className }: { className?: string }) {
           </ComboBox.Trigger>
         </div>
         <ComboBox.Popover className="max-h-[70vh] w-[min(28rem,calc(100vw-2rem))] overflow-y-auto">
-          <ListBox renderEmptyState={() => <p className="px-3 py-2 text-sm text-muted">{!ready ? t('search.hint') : t('search.empty')}</p>}>
+          <ListBox renderEmptyState={() => <p className="px-3 py-2 text-sm text-muted">{text.trim().length < 2 ? t('search.hint') : waiting ? t('common.loading') : t('search.empty')}</p>}>
             {menu.length > 0 && (
               <ListBox.Section>
                 <Header className="px-3 pt-2 pb-1 text-xs font-medium text-muted">{t('search.menu')}</Header>

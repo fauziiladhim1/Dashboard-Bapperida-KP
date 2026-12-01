@@ -10,8 +10,8 @@ import type { CustomKpi, KpiMeasure, Layer, StatRow } from '@/lib/types';
 import { seriOf } from '@/lib/year-range';
 import { ToolBtn } from './layout';
 import { useStats } from './use-stats';
-import { HeroKpi, Kpi, LEGEND_BOX, LEGEND_TITLE, MiniDonut, pickChart, RankBars, Spark } from './widgets';
-import { ColumnBars, DonutTable, TablePanel, TreemapPanel } from './panels';
+import { HeroKpi, Kpi, LAND_TOP, LandCover, PolaTreemap, LEGEND_BOX, LEGEND_TITLE, MiniDonut, pickChart, RankBars, Spark } from './widgets';
+import { ColumnBars, TablePanel, TreemapPanel } from './panels';
 
 /** Nilai satu baris statistik sesuai ukuran KPI. */
 const valueOf = (r: StatRow, k: CustomKpi) =>
@@ -56,7 +56,7 @@ export const resolve = (k: CustomKpi, all: Layer[], current: Layer[]) => {
   return base && current.find((l) => l.slug === base.slug || (base.year !== null && l.year !== null && seriOf(l) === seriOf(base)));
 };
 
-export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi; layer?: Layer; kecamatan?: string; tahun?: number; to: (slug: string) => string }) {
+export function CustomKpiCard({ k, layer, kecamatan, tahun, to, pending = false }: { k: CustomKpi; layer?: Layer; kecamatan?: string; tahun?: number; to: (slug: string) => string; pending?: boolean }) {
   const t = useT();
   const q = useStats(layer?.slug ?? k.layerSlug, kecamatan, !!layer, {
     // Rincian per tahun = deret waktu: tahun global tidak menyaringnya (akan tinggal satu titik).
@@ -73,6 +73,8 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
     by: k.by2Field ?? undefined, sum: k.sumField ?? undefined, agg: isAgg(k.measure) && k.measure !== 'sum' ? k.measure : undefined, tahun: k.by2Field === 'tahun' ? undefined : tahun,
     ...(k.whereField && k.whereEq !== null && { where: k.whereField, eq: k.whereEq }),
   });
+  // Daftar layer belum tiba (layer belum bisa di-resolve) atau angka AVG belum ada: kerangka, bukan "—"/0 yang lalu melompat.
+  const loading = pending || q.loading || overall.loading;
   const rows = q.data ?? [];
   const total = k.measure === 'avg' ? (overall.data?.[0]?.value ?? 0) : totalOf(rows, k);
   const unit = k.unit ?? UNIT[k.measure];
@@ -110,8 +112,8 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
       <div className={LEGEND_BOX}>
         <p className={LEGEND_TITLE}>{legend(t(kind === 'treemap' ? 'kpi.compBy' : k.sort === 'asc' ? 'kpi.bottom' : k.sort === 'label' ? 'kpi.per' : 'kpi.top', { by: byLabel }))}</p>
         {kind === 'column' ? <ColumnBars items={sorted} format={format} />
-          : kind === 'treemap' ? <TreemapPanel items={sorted} total={total} format={format} className={style.arrange === 'panorama' ? 'h-64' : undefined} />
-          : <TablePanel items={sorted} total={total} format={format} by={byLabel} additive={additive(k.measure)} />}
+          : kind === 'treemap' ? <TreemapPanel items={sorted} total={total} format={format} hidden={parts.length - sorted.length} className={style.arrange === 'panorama' ? 'h-64' : undefined} />
+          : <TablePanel items={sorted} total={total} format={format} by={byLabel} additive={additive(k.measure)} hidden={parts.length - sorted.length} />}
       </div>
     )
     : (
@@ -141,7 +143,7 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
   const delta = d ? { text: t('ov.kpiYoY', { delta: `${sign}${format(d)} (${sign}${pct(d, prevY!.value)}%)`, tahun: prevY!.key }), up: d > 0, bad: k.warn ? d > 0 : d < 0 } : undefined;
   const sub = layer && [kind === 'line' && upTo.length ? `${layer.name}, ${upTo.at(-1)!.label}` : layer.name, k.whereField && `${whereLabel}: ${k.whereEq}`].filter(Boolean).join(', ');
   const head = { tone: k.warn ? 'bad' as const : undefined, icon: ICON[k.measure], label: k.label, value: q.data ? figure : null, format,
-    loading: q.loading, to: layer ? to(layer.slug) : undefined, delta, sub };
+    loading, to: layer ? to(layer.slug) : undefined, delta, sub };
   // Template "Sorotan" (kartu Penduduk Miskin): angka besar + grafik utama di kiri, grafik kedua (mis. tren) di kanan.
   if (style.arrange === 'hero') return (
     <HeroKpi {...head} extra={chart} caption={chart2 ? t('kpi.trendBy', { by: by2Label }) : undefined}>
@@ -151,12 +153,27 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
     </HeroKpi>
   );
   // Template "Donut + Tabel" (kartu Tutupan Lahan): total di tengah donut, angka utama tidak diulang di atasnya.
-  if (style.arrange === 'donut' && additive(k.measure) && sorted.length) return (
-    <Kpi {...head} bare><DonutTable items={sorted} total={total} format={format} by={byLabel} center={layer?.name} /></Kpi>
+  // Komponen yang sama dengan kartu bawaan: N teratas (topN, bawaan 5), "Lainnya (n)", "Tanpa Kelas", Total.
+  // ponytail: urutan selalu terbesar dulu (komposisi); pilihan urut "abjad/terkecil" hanya untuk grafik peringkat.
+  // Keterangan templat = teks kartu bawaannya (bisa diganti dari "Edit ringkasan" → `style.sub`, field `{n}` `{top}` dst.).
+  const top = k.topN ?? LAND_TOP;
+  const named = parts.filter((p) => p.key);
+  const biggest = [...named].sort((a, b) => b.value - a.value)[0];
+  const subVars = { n: fmt(named.length), top: fmt(Math.min(top, named.length)), total: format(total),
+    kelas: biggest?.label ?? '…', pct: biggest ? pct(biggest.value, total) : '…' };
+  const subOf = (key: 'ov.kpiLandSub' | 'ov.polaKpiSub') => (style.sub ? fill(style.sub, subVars) : t(key, subVars));
+  if (style.arrange === 'donut' && additive(k.measure) && parts.length) return (
+    <Kpi {...head} bare><LandCover parts={parts} total={total} format={format} head={byLabel} top={top}
+      center={k.measure === 'area_ha' ? undefined : t('ov.lcTotal')} sub={subOf('ov.kpiLandSub')} /></Kpi>
+  );
+  // Template "Grafik Penuh" (kartu Rencana Pola Ruang): treemap + angka utama yang sama persis dengan kartu bawaannya.
+  if (style.arrange === 'panorama' && kind === 'treemap' && parts.length) return (
+    <Kpi {...head} bare><PolaTreemap parts={parts} total={total} label={k.label} format={format} top={top}
+      short={(n) => `${fmtCompact(n)}${unit ? ` ${unit}` : ''}`} sub={subOf('ov.polaKpiSub')} /></Kpi>
   );
   return (
     <Kpi tone={k.warn ? 'bad' : undefined} icon={ICON[k.measure]} label={k.label} value={q.data ? figure : null} format={format}
-      loading={q.loading} to={layer ? to(layer.slug) : undefined} delta={delta}
+      loading={loading} to={layer ? to(layer.slug) : undefined} delta={delta}
       // Tanpa versi layer di tahun global: kartu "belum ada data" (layer dihapus = KPI ikut terhapus, FK cascade).
       sub={layer && [kind === 'line' && upTo.length ? `${layer.name}, ${upTo.at(-1)!.label}` : layer.name, k.whereField && `${whereLabel}: ${k.whereEq}`].filter(Boolean).join(', ')}>
       {/* Dua grafik berdampingan bila kartu cukup lebar (container query), bertumpuk di kartu sempit. */}
@@ -169,7 +186,7 @@ export function CustomKpiCard({ k, layer, kecamatan, tahun, to }: { k: CustomKpi
 export function KpiTile({ k, all, layers, kecamatan, tahun, to }: {
   k: CustomKpi; all: Layer[]; layers: Layer[]; kecamatan?: string; tahun?: number; to: (slug: string) => string;
 }) {
-  return <CustomKpiCard k={k} layer={resolve(k, all, layers)} kecamatan={kecamatan} tahun={tahun} to={to} />;
+  return <CustomKpiCard k={k} layer={resolve(k, all, layers)} kecamatan={kecamatan} tahun={tahun} to={to} pending={!all.length} />;
 }
 
 /**

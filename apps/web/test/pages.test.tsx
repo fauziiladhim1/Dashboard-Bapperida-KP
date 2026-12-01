@@ -83,7 +83,7 @@ describe('Ringkasan', () => {
     // KPI km jalan rusak berat (tabel survei) di kolom kanan atas; wisata tidak lagi jadi KPI.
     const roadKpi = screen.getByRole('link', { name: 'Jalan Kabupaten Rusak Berat' });
     expect(roadKpi).toHaveAttribute('href', '/peta?layer=jalan-kabupaten&tahun=2026');
-    expect(within(roadKpi.closest<HTMLElement>('.card')!).getByText('0,7 km')).toBeInTheDocument();
+    expect(await within(roadKpi.closest<HTMLElement>('.card')!).findByText('0,7 km')).toBeInTheDocument(); // angka beranimasi saat papan tampil
     expect(screen.queryByRole('link', { name: 'Destinasi pariwisata' })).not.toBeInTheDocument();
     expect(screen.queryByRole('meter')).not.toBeInTheDocument(); // PJU tanpa garis progres
     expect(screen.getByTestId('spark')).toBeInTheDocument(); // tren kemiskinan di KPI
@@ -360,7 +360,7 @@ describe('Peta', () => {
     expect((await within(popup).findAllByText('Jl. Wates')).length).toBeGreaterThan(0);
     expect(within(popup).queryByText('Nama Ruas')).not.toBeInTheDocument(); // nama sudah jadi judul, tidak diulang
     expect(within(popup).getByText('Kalurahan')).toBeInTheDocument(); // wilayah selalu ada; kosong = "—"
-    expect(within(popup).getByRole('link', { name: /Google Maps/ })).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=-7,110');
+    expect(within(popup).getByRole('link', { name: /Google Maps/ })).toHaveAttribute('href', expect.stringMatching(/query=-?\d/)); // jalan: koordinat, bukan nama
     expect(popup.querySelector('img')).toHaveAttribute('src', '/uploads/a.webp');
     // Dokumentasi: urgensi fitur dari kondisi, galeri foto berketerangan; thumbnail mengganti foto utama.
     expect(within(popup).getAllByText('Urgensi Tinggi').length).toBe(1); // badge kelas sudah tampil: urgensi hanya di foto

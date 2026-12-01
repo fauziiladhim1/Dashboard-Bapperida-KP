@@ -12,6 +12,8 @@ export type GeomType = 'Point' | 'LineString' | 'Polygon';
 /** `outline`: poligon digambar sebagai garis tepi (simbologi kawasan strategis, Permen ATR/BPN 14/2021). `labels`: nama tampilan per kunci kelas. */
 export type StyleSteps = { field: string; stops: { min: number; label: string; color: string }[] };
 export type LayerStyle = { color: string; classField?: string; classes?: Record<string, string>; labels?: Record<string, string>; groups?: Record<string, string[]>; outline?: boolean; steps?: StyleSteps;
+  /** Keterangan per kelas (mis. arti KPPD/KSPD), tampil sebagai baris di popup fitur. */
+  classInfo?: Record<string, string>;
   /**
    * Urutan skala kelas ordinal (kondisi, kelas bahaya): legenda mengikuti urutan ini, bukan besaran. Array, bukan urutan
    * kunci `classes`: jsonb Postgres menyusun ulang kunci objek.
@@ -37,6 +39,10 @@ export type Layer = {
   featureCount: number;
   /** Asal data; null untuk layer tanpa keterangan sumber. */
   sumber?: string | null;
+  /** Metadata: skala peta sumber, CRS file asli, tanggal data (teks bebas). */
+  skala?: string | null;
+  crsAsli?: string | null;
+  tanggalData?: string | null;
 };
 
 export type Props = Record<string, string | number | boolean | null>;
@@ -90,7 +96,9 @@ export type LayoutCard = { key: string; span: 4 | 5 | 6 | 7 | 8 | 12; hidden: bo
   /** Template baris angka (seperti teks Tableau dengan field): `{nama}` diisi angka terkini dari data. */
   sub?: string; delta?: string; legend?: string; caption?: string;
   /** Penempatan isi kartu KPI: berdampingan, bertumpuk, grafik di atas; `auto`/kosong = ikut lebar kartu. */
-  arrange?: 'auto' | 'side' | 'stack' | 'chartFirst' | 'hero' | 'donut' | 'panorama' };
+  arrange?: 'auto' | 'side' | 'stack' | 'chartFirst' | 'hero' | 'donut' | 'panorama';
+  /** Kartu Tren: topik grafik bawaan (dari dialog edit, atau dropdown kartu saat mode edit). */
+  topic?: string };
 
 export type StatRow = { key: string | null; count: number; lengthKm: number; areaHa: number; value?: number | null };
 

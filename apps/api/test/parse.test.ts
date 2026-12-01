@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseKawasanCsv, parseKmlPolygons, parseKoordinat, parseLpju, parseMiskin, miskinOutliers, parseRuasSk, parseRuasCsv, ruasMeta, splitCsvLine } from '../src/db/parse.js';
+import { parseDd1, parseKawasanCsv, parseKmlPolygons, parseKoordinat, parseLpju, parseMiskin, miskinOutliers, parseRuasSk, parseRuasCsv, ruasMeta, splitCsvLine } from '../src/db/parse.js';
 
 describe('parser import', () => {
   it('CSV ruas: angka "01.05", sel kosong, baris kosong', () => {
@@ -74,5 +74,14 @@ describe('parser import', () => {
     expect(parseRuasSk({ Nomor_Ruas: 109, Sub_Ruas: 2, Nama_Ruas: 'Kaliwangan Lor � Kaligondang', Fungsi_Jln: 'Jalan Lingkungan Primer (JLing.P)', Kapanewon: '912 Samigaluh -  Kalibawang', Panjang: 1.23456 }))
       .toEqual({ nama_ruas: 'Kaliwangan Lor – Kaligondang', nomor_ruas: '109.2', fungsi: 'Jalan Lingkungan Primer (Jling.P)', kapanewon: 'Samigaluh - Kalibawang', kecamatan: 'Samigaluh', panjang_km: 1.235 });
     expect(parseRuasSk({ Nomor_Ruas: 98, Sub_Ruas: 0, Kapanewon: '912 Samiguluh' })).toMatchObject({ nomor_ruas: '98', kapanewon: 'Samigaluh', nama_ruas: null });
+  });
+
+  it('parseDd1: baris ruas (nomor + sub), baris Jumlah/Persentase tanpa nama dibuang', () => {
+    const row = (no: string, sub: string, nama: string | null, kec: string | null, km: number, b: number, s: number, rr: number, rb: number) =>
+      [no, sub, nama, kec, km, km, 4, km, 0, 0, 0, 0, b, 0, s, 0, rr, 0, rb, 0];
+    const rows = parseDd1([['NO RUAS'], row('1', '0', 'Demen - Girigondo', 'Temon', 2.35, 2.15, 0.2, 0, 0), row('100', '2', 'Ngestiharjo - Kulwaru II', 'Wates', 0.333, 0.25, 0, 0, 0.083),
+      row('', '', null, null, 2.683, 2.4, 0.2, 0, 0.083), ['Persentase', null, null, null, null]]);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ nomor: '100.2', ruas: 'Ngestiharjo - Kulwaru II', kecamatan: 'Wates', rusakBerat: 0.083 });
   });
 });

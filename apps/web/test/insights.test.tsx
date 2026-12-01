@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '@/app/App';
 import { HazardExposure } from '@/features/overview/insights';
+import { CardStyleProvider } from '@/components/common/card-style';
 import { PrefsProvider } from '@/lib/prefs';
 import { mockApi } from './utils';
 
@@ -25,5 +26,21 @@ describe('kartu keterpaparan bahaya', () => {
     // Jenis bahaya -> peta dengan raster jenis itu menyala.
     for (const a of screen.getAllByRole('link', { name: 'Banjir' })) expect(a).toHaveAttribute('href', '/peta?layer=potensi-bencana&bahaya=Banjir');
     expect(screen.queryByRole('rowheader', { name: 'Multi-Bahaya' })).not.toBeInTheDocument();
+  });
+
+  it('penempatan dari Edit ringkasan: panorama = tanpa ringkasan; stack = daftar selalu tampil', async () => {
+    mockApi({ 'GET /stats/exposure': [
+      { jenis: 'Multi-Bahaya', sekolah: 1, faskes: 1, wisata: 1, jalanKm: 1, permukimanHa: 1 },
+      { jenis: 'Banjir', sekolah: 2, faskes: 1, wisata: 1, jalanKm: 1, permukimanHa: 1 },
+    ] });
+    const r = wrap(<CardStyleProvider value={{ arrange: 'panorama' }}><HazardExposure legend="Per jenis" /></CardStyleProvider>);
+    expect(await screen.findByRole('rowheader', { name: 'Banjir' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Total di dalam zona multi-bahaya/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Per jenis' })).toBeInTheDocument();
+    r.unmount();
+    const { container } = wrap(<CardStyleProvider value={{ arrange: 'stack' }}><HazardExposure /></CardStyleProvider>);
+    await screen.findAllByRole('link', { name: 'Banjir' });
+    expect(container.querySelector('table')).not.toHaveClass('@xl:table');
+    expect(container.querySelector('ul')!.parentElement).not.toHaveClass('@xl:hidden');
   });
 });

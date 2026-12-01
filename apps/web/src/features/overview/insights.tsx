@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { AnimatedNumber } from '@/components/common/motion';
 import { Panel } from '@/components/common/Panel';
+import { useCardStyle } from '@/components/common/card-style';
 import { endpoints } from '@/lib/api';
 import { fmt } from '@/lib/format';
 import { usePrefs } from '@/lib/prefs';
@@ -50,7 +51,9 @@ const hazardLink = (jenis: string) => `/peta?layer=potensi-bencana&bahaya=${enco
  * (ha) di dalam zona, per jenis bahaya. Multi-bahaya = gabungan, jadi tampil terpisah di atas, bukan dijumlah.
  * Kartu sempit (< 36rem, container query): tabel diganti daftar bertumpuk agar tidak menggulir ke samping.
  */
-export function HazardExposure({ kecamatan }: { kecamatan?: string }) {
+export function HazardExposure({ kecamatan, legend, foot }: { kecamatan?: string;
+  /** Judul bagian rincian & keterangan bawah (teks kartu, bisa diedit dari "Edit ringkasan"); kosong = bawaan i18n. */
+  legend?: string; foot?: string }) {
   const { t } = usePrefs();
   const q = useQuery({ queryKey: ['exposure', kecamatan], queryFn: () => endpoints.exposure(kecamatan), placeholderData: keepPreviousData, staleTime: 5 * 60_000 });
   const rows = (q.data ?? []).filter((r) => r.sekolah + r.faskes + r.wisata + r.jalanKm + r.permukimanHa > 0);
@@ -61,11 +64,15 @@ export function HazardExposure({ kecamatan }: { kecamatan?: string }) {
   // Urut dari jenis paling terpapar: jumlah porsi tiap kolom terhadap maksimumnya (kelima ukuran berbobot sama).
   const score = (r: Row) => COLS.reduce((s, c, i) => s + c.v(r) / max[i]!, 0);
   const each = [...others].sort((a, b) => score(b) - score(a));
+  // Penempatan dari "Edit ringkasan": auto = ringkasan + tabel (daftar di kartu sempit); stack = selalu daftar;
+  // panorama = tabel saja, tanpa ringkasan multi-bahaya.
+  const { arrange = 'auto' } = useCardStyle();
+  const list = arrange === 'stack';
   return (
-    <Panel icon={Shield} title={t('ins.exposure')} className="@container h-full" foot={!retryOf(q) && !q.isPending && rows.length > 0 && t('ins.exposureNote')}>
+    <Panel icon={Shield} title={t('ins.exposure')} className="@container h-full" foot={!retryOf(q) && !q.isPending && rows.length > 0 && (foot ?? t('ins.exposureNote'))}>
       {retryOf(q) ? <Empty retry={retryOf(q)} /> : q.isPending ? <span aria-busy className="skeleton block h-56 rounded-xl" /> : !rows.length ? <Empty /> : (
         <>
-          {multi && (
+          {multi && arrange !== 'panorama' && (
             // Ringkasan multi-bahaya: kelima angka disorot merah dengan gaya angka utama KPI lain (font-heading, text-danger,
             // menghitung naik), satuan kecil lebih redup, label di bawah. Kolom sama lebar, rata tengah, tanpa bingkai/garis.
             // Sempit: 3 + 2 (grid 6; tiga pertama span 2, dua terakhir span 3) agar baris kedua tetap simetris di tengah.
@@ -87,9 +94,9 @@ export function HazardExposure({ kecamatan }: { kecamatan?: string }) {
             </section>
           )}
           {/* Judul bagian rincian: memisahkan ringkasan gabungan dari baris per jenis. */}
-          <h3 className="-mb-1 text-sm font-medium text-heading">{t('ins.byHazard')}</h3>
+          <h3 className="-mb-1 text-sm font-medium text-heading">{legend ?? t('ins.byHazard')}</h3>
           {/* Lebar: tabel peta-panas. */}
-          <table className="hidden w-full border-collapse text-xs @xl:table">
+          <table className={cn('hidden w-full border-collapse text-xs', !list && '@xl:table')}>
             <thead>
               <tr className="text-left">
                 <th scope="col" className={TH}>{t('ins.hazardType')}</th>
@@ -109,7 +116,7 @@ export function HazardExposure({ kecamatan }: { kecamatan?: string }) {
             </tbody>
           </table>
           {/* Sempit: label kolom sekali di atas, tiap jenis = nama + 5 angka sejajar kolom (tanpa gulir ke samping). */}
-          <div className="@xl:hidden">
+          <div className={cn(!list && '@xl:hidden')}>
             <div aria-hidden className="grid grid-cols-5 gap-1 pb-2 text-[11px] leading-tight text-subtle">
               {COLS.map((c) => <span key={c.k} className="min-w-0">{t(c.k)}{c.u && <span className="block">({c.u})</span>}</span>)}
             </div>

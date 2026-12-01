@@ -95,7 +95,7 @@ describe('kasus tepi 2', () => {
     renderAt('/data');
     await userEvent.click(await screen.findByRole('button', { name: /Unggah Data/ }, { timeout: 5000 }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.upload(within(dialog).getByLabelText('File Shapefile atau GeoJSON'), new File(['PK'], 'a.zip'));
+    await userEvent.upload(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), new File(['PK'], 'a.zip'));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Periksa File' }));
     expect(await within(dialog).findByRole('button', { name: 'Memeriksa…' })).toBeDisabled();
     resolveCheck({ count: 1, skipped: 0, hasPrj: true, columns: [], missingFields: [] });

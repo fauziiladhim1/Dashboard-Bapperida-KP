@@ -45,6 +45,8 @@ const layerBase = z.object({
     groups: z.record(z.string(), z.array(z.string())).optional(), outline: z.boolean().optional(), ordinal: z.array(z.string().max(80)).max(50).optional(),
     // Label tampilan per kunci kelas (mis. "KSPD 2" -> "KSPD 2 Menoreh Selatan"); kunci data tetap.
     labels: z.record(z.string(), z.string().max(80)).optional(),
+    // Keterangan per kelas (mis. arti KPPD/KSPD), tampil sebagai baris "Keterangan" di popup fitur kelas itu.
+    classInfo: z.record(z.string(), z.string().max(500)).optional(),
     // Baris teks tambahan popup; `{field}` diisi atribut fitur di browser (dirender sebagai teks, bukan HTML).
     popupLines: z.array(z.string().trim().min(1).max(300)).max(10).optional(),
     // Warna bertingkat dari atribut angka (mis. jumlah penduduk miskin): stop urut naik, `min` inklusif.
@@ -55,6 +57,10 @@ const layerBase = z.object({
   }),
   fields: z.array(fieldSchema).max(40),
   sumber: z.string().trim().max(200).nullable().optional(),
+  // Metadata: skala peta sumber, CRS file asli, tanggal data (teks bebas, mis. "Mei 2025").
+  skala: z.string().trim().max(40).nullable().optional(),
+  crsAsli: z.string().trim().max(60).nullable().optional(),
+  tanggalData: z.string().trim().max(40).nullable().optional(),
   visibleDefault: z.boolean(),
   sortOrder: z.number().int(),
 });
@@ -68,7 +74,7 @@ export const layerSchema = layerBase.extend({
 
 const LAYER_COLUMNS = (sql: Sql) => sql`
   l.id, l.slug, l.name, l.category, l.year, l.geom_type, l.style, l.fields, l.source_layer_id, l.filter,
-  l.visible_default, l.sort_order, l.sumber,
+  l.visible_default, l.sort_order, l.sumber, l.skala, l.crs_asli, l.tanggal_data,
   -- Layer turunan memakai versi layer sumber: trigger touch_layer hanya menaikkan updated_at layer pemilik fitur,
   -- tanpa ini tile turunan (?v=updated_at) tetap memakai cache lama s.d. 24 jam.
   GREATEST(l.updated_at, (SELECT s.updated_at FROM layers s WHERE s.id = l.source_layer_id)) AS updated_at`;
@@ -174,9 +180,10 @@ export const layersRouter = (sql: Sql, uploadDir: string): Router => {
   router.post('/', requireRole(...EDITORS), async (req, res) => {
     const b = layerSchema.parse(req.body);
     const [layer] = await sql`
-      INSERT INTO layers (slug, name, category, year, geom_type, style, fields, sumber, visible_default, sort_order)
+      INSERT INTO layers (slug, name, category, year, geom_type, style, fields, sumber, skala, crs_asli, tanggal_data, visible_default, sort_order)
       VALUES (${b.slug}, ${b.name}, ${b.category}, ${b.year ?? null}, ${b.geomType}, ${sql.json(b.style)}::jsonb,
-              ${sql.json(b.fields)}::jsonb, ${b.sumber || null}, ${b.visibleDefault}, ${b.sortOrder})
+              ${sql.json(b.fields)}::jsonb, ${b.sumber || null}, ${b.skala || null}, ${b.crsAsli || null}, ${b.tanggalData || null},
+              ${b.visibleDefault}, ${b.sortOrder})
       RETURNING id, slug`;
     await audit(sql, req, 'create', 'layer', layer!.id, { slug: b.slug });
     res.status(201).json(await getLayer(sql, b.slug));
@@ -198,6 +205,9 @@ export const layersRouter = (sql: Sql, uploadDir: string): Router => {
         year = CASE WHEN ${b.year !== undefined} THEN ${b.year ?? null}::int ELSE year END,
         style = coalesce(${json(b.style)}::jsonb, style), fields = coalesce(${json(b.fields)}::jsonb, fields),
         sumber = CASE WHEN ${b.sumber !== undefined} THEN ${b.sumber || null} ELSE sumber END,
+        skala = CASE WHEN ${b.skala !== undefined} THEN ${b.skala || null} ELSE skala END,
+        crs_asli = CASE WHEN ${b.crsAsli !== undefined} THEN ${b.crsAsli || null} ELSE crs_asli END,
+        tanggal_data = CASE WHEN ${b.tanggalData !== undefined} THEN ${b.tanggalData || null} ELSE tanggal_data END,
         visible_default = coalesce(${b.visibleDefault ?? null}::boolean, visible_default),
         sort_order = coalesce(${b.sortOrder ?? null}::int, sort_order), updated_at = now()
       WHERE id = ${id} RETURNING slug`;

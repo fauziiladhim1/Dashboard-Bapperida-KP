@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeSlash, Grip, Pencil } from '@gravity-ui/icons';
-import { CardStyleProvider, type Slot, type TextSlot } from '@/components/common/card-style';
+import { CardStyleProvider, type Choice, type Slot, type TextSlot } from '@/components/common/card-style';
 import { CardStyleDialog } from './CardStyleDialog';
 import { Button } from '@heroui/react';
 import { Reveal } from '@/components/common/motion';
@@ -19,6 +19,10 @@ export type BoardEntry = { key: string; label: string; span: Span; node: ReactNo
   actions?: ReactNode;
   /** Baris angka kartu yang bisa diedit (template + field angka terkini), untuk dialog Tampilan kartu. */
   texts?: Partial<Record<Slot, TextSlot>>;
+  /** Teks bawaan keterangan bawah kartu, agar kolomnya di dialog edit langsung terisi. */
+  foot?: string;
+  /** Templat kartu bawaan tanpa builder data (Keterpaparan, Tren): penempatan isi & data grafik, tampil di dialog edit. */
+  choices?: Choice[];
   /** Buka builder data, grafik & tata letak (KPI kustom, atau kartu bawaan yang bisa jadi resep); tombolnya di dialog edit. */
   onRecipe?: () => void };
 
@@ -70,6 +74,8 @@ export function useLayout() {
   const cards = q.data?.cards ?? [];
   return {
     cards,
+    // Belum termuat: susunan bawaan jangan dirender dulu (kartu akan melompat/berganti saat tata letak tiba).
+    ready: !q.isPending,
     save: (next: LayoutCard[]) => { setHist((h) => ({ past: [...h.past, cards], future: [] })); save.mutate(next); },
     undo: () => { const prev = hist.past.at(-1); if (!prev) return; setHist((h) => ({ past: h.past.slice(0, -1), future: [cards, ...h.future] })); save.mutate(prev); },
     redo: () => { const next = hist.future[0]; if (!next) return; setHist((h) => ({ past: [...h.past, cards], future: h.future.slice(1) })); save.mutate(next); },
@@ -118,7 +124,8 @@ export function Board({ entries, cards, editing, onChange, tail }: {
       {shown.map((c, i) => {
         const e = byKey.get(c.key)!;
         return (
-          <Reveal key={c.key} index={i} className={cn(SPAN[c.span], fillRow.has(c.key) && 'sm:max-lg:col-span-2', '[&>*]:h-full')}>
+          // Tanpa `index`: semua kartu muncul bersamaan (muat serentak), bukan bertingkat satu per satu.
+          <Reveal key={c.key} className={cn(SPAN[c.span], fillRow.has(c.key) && 'sm:max-lg:col-span-2', '[&>*]:h-full')}>
           {/* Sasaran jatuh = seluruh sel. Mode edit ala software editing: kartu bergaris seleksi putus-putus, toolbar
               mengambang di pojok kanan atas (muncul saat diarahkan/fokus), tanpa baris header judul di atas kartu. */}
           <div role={editing ? 'group' : undefined} aria-label={editing ? c.title || e.label : undefined}
@@ -168,9 +175,9 @@ export function Board({ entries, cards, editing, onChange, tail }: {
       {styling && (() => {
         const c = layout.find((x) => x.key === styling);
         const e = byKey.get(styling);
-        return c && e && <CardStyleDialog label={e.label} value={c} texts={e.texts} preview={e.node} span={c.span}
+        return c && e && <CardStyleDialog label={e.label} value={c} texts={e.texts} foot={e.foot} choices={e.choices} preview={e.node} span={c.span}
           onRecipe={e.onRecipe && (() => { setStyling(null); e.onRecipe!(); })} onClose={() => setStyling(null)}
-          onSave={(st) => { onChange(layout.map((x) => (x.key === styling ? { key: x.key, span: x.span, hidden: x.hidden, ...st } : x))); setStyling(null); }} />;
+          onSave={(st) => { onChange(layout.map((x) => (x.key === styling ? { key: x.key, span: x.span, hidden: x.hidden, topic: x.topic, ...st } : x))); setStyling(null); }} />;
       })()}
     </div>
   );

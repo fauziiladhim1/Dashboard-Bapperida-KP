@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { activeFields } from '@/lib/layer-style';
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, CircleCheck, Eye, Layers, ListUl, Pencil, Plus, TrashBin } from '@gravity-ui/icons';
-import { Button, Card, Checkbox, Chip, Dropdown, Header, Kbd, Label, ListBox, SearchField, Select, Table, type Selection, type SortDescriptor } from '@heroui/react';
+import { Button, Card, Checkbox, Chip, Dropdown, Header, Kbd, Label, ListBox, SearchField, Select, Spinner, Table, type Selection, type SortDescriptor } from '@heroui/react';
 import { AnimatePresence, m } from 'motion/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { SPRING } from '@/components/common/motion';
 import { featureLabel } from '@/components/map/MapOverlays';
@@ -41,13 +41,9 @@ export default function DataPage() {
 
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
-  const [q, setQ] = useState('');
-  // Debounce 250 ms (pola GlobalSearch): satu permintaan setelah berhenti mengetik, bukan per huruf.
+  // Kata kunci yang sudah di-debounce (lihat DataSearch); ketikan sendiri tidak me-render ulang halaman/tabel.
   const [query, setQuery] = useState('');
-  useEffect(() => {
-    const id = setTimeout(() => setQuery(q), 250);
-    return () => clearTimeout(id);
-  }, [q]);
+  const onSearch = (v: string) => { setQuery(v); setPage(1); setChecked(new Set()); };
   // Urutan dari header kolom (klik = naik, klik lagi = turun). Kunci = kolom tetap (id, tahun_data, updated_at) atau atribut.
   const [sort, setSort] = useState<{ key: string; order: 'asc' | 'desc' } | null>(null);
   const kec = params.get('kec') ?? undefined;
@@ -60,7 +56,7 @@ export default function DataPage() {
   const layer = layers.data?.find((l) => l.slug === slug);
   const list = useQuery({
     queryKey: ['features', slug, page, limit, query, kec, sort],
-    queryFn: () => endpoints.features(slug, { page, limit, q: query, kecamatan: kec, ...(sort && { sort: sort.key, order: sort.order }) }),
+    queryFn: ({ signal }) => endpoints.features(slug, { page, limit, q: query, kecamatan: kec, ...(sort && { sort: sort.key, order: sort.order }) }, signal),
     placeholderData: keepPreviousData,
     enabled: Boolean(layer),
   });
@@ -211,13 +207,7 @@ export default function DataPage() {
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           {/* Pencarian dan filter kecamatan dipakai kedua tab (Aktif & Terhapus). */}
-          <SearchField aria-label={t('data.search')} value={q} onChange={(v) => { setQ(v); setPage(1); setChecked(new Set()); }} className="w-full sm:w-80">
-            <SearchField.Group>
-              <SearchField.SearchIcon />
-              <SearchField.Input ref={searchRef} placeholder={t('data.search')} />
-              {q ? <SearchField.ClearButton /> : <Kbd className="mr-2 hidden sm:inline-flex">/</Kbd>}
-            </SearchField.Group>
-          </SearchField>
+          <DataSearch inputRef={searchRef} onSearch={onSearch} busy={list.isFetching && !!query} />
           <KecamatanSelect value={kec} onChange={setKec} className="w-full sm:w-60" />
           {writable && (
             // Aktif | Terhapus di ujung kanan baris filter: satu baris kontrol, bukan baris sendiri.
@@ -232,7 +222,8 @@ export default function DataPage() {
           )}
         </div>
         {writable && view === 'trash' && layer ? <TrashTable key={`${query}|${kec ?? ''}`} layer={layer} q={query} kec={kec} /> : (<>
-        <Table className={`data-table transition-opacity duration-200 ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+        {/* Redup hanya bila hasil baru > 300 ms (delay transisi): ketikan cepat tidak membuat tabel berkedip. */}
+        <Table className={`data-table transition-opacity ${list.isPlaceholderData ? 'opacity-60 delay-300 duration-200' : 'duration-100'}`}>
           <Table.ScrollContainer>
             <Table.Content aria-label={layer?.name ?? t('nav.data')} className="min-w-[640px]"
               selectionMode={writable ? 'multiple' : 'none'} selectedKeys={new Set([...checked].map(String))} onSelectionChange={onSelect}
@@ -395,3 +386,29 @@ const Meta = ({ label, children }: { label: string; children: ReactNode }) => (
     <dd className="font-medium text-heading">{children}</dd>
   </div>
 );
+
+/**
+ * Kolom cari dengan state ketikan sendiri: tiap huruf hanya me-render kolom ini, bukan tabel (koleksi react-aria mahal
+ * dibangun ulang). Kata kunci dikirim ke induk 250 ms setelah berhenti mengetik (pola GlobalSearch); hapus = langsung.
+ */
+function DataSearch({ inputRef, onSearch, busy }: { inputRef: RefObject<HTMLInputElement | null>; onSearch: (q: string) => void; busy: boolean }) {
+  const t = useT();
+  const [q, setQ] = useState('');
+  const sent = useRef('');
+  useEffect(() => {
+    const v = q.trim();
+    if (v === sent.current) return;
+    const id = setTimeout(() => { sent.current = v; onSearch(v); }, v ? 250 : 0);
+    return () => clearTimeout(id);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps -- onSearch baru tiap render induk; cukup bereaksi pada ketikan
+  return (
+    <SearchField aria-label={t('data.search')} value={q} onChange={setQ} className="w-full sm:w-80">
+      <SearchField.Group>
+        <SearchField.SearchIcon />
+        <SearchField.Input ref={inputRef} placeholder={t('data.search')} />
+        {busy && <Spinner size="sm" className="mr-1 shrink-0" aria-label={t('common.loading')} />}
+        {q ? <SearchField.ClearButton /> : <Kbd className="mr-2 hidden sm:inline-flex">/</Kbd>}
+      </SearchField.Group>
+    </SearchField>
+  );
+}

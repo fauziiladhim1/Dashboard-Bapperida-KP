@@ -3,7 +3,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { MemoryRouter } from 'react-router';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { createQueryClient, preloadPage } from '@/app/App';
+import { createQueryClient, prefetchData, preloadPage } from '@/app/App';
 import { BUILDINGS_3D, Buildings3D } from '@/components/map/Buildings3D';
 import { HoverTip } from '@/components/map/MapOverlays';
 import { VectorLayers } from '@/components/map/VectorLayers';
@@ -215,16 +215,21 @@ it('useNearViewport: menunggu elemen mendekati viewport, lalu melepas observer',
   let fire: (entries: { isIntersecting: boolean }[]) => void = () => {};
   const disconnect = vi.fn();
   vi.stubGlobal('IntersectionObserver', class { constructor(cb: typeof fire) { fire = cb; } observe() {} disconnect = disconnect; });
-  const { result, rerender } = renderHook(({ on }) => useNearViewport(on), { initialProps: { on: false } });
+  const { result } = renderHook(() => useNearViewport(false));
   act(() => result.current[0](document.createElement('div')));
-  act(() => fire([{ isIntersecting: true }])); // belum diamati selama enabled=false
-  expect(result.current[1]).toBe(false);
-  rerender({ on: true });
-  act(() => fire([{ isIntersecting: false }]));
+  act(() => fire([{ isIntersecting: false }])); // enabled=false: tidak dipasang otomatis, tapi tetap diamati
   expect(result.current[1]).toBe(false);
   act(() => fire([{ isIntersecting: true }]));
   expect(result.current[1]).toBe(true);
   expect(disconnect).toHaveBeenCalled();
+  vi.unstubAllGlobals();
+});
+
+it('useNearViewport: enabled=true dipasang saat browser senggang tanpa menunggu gulir', async () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+  const { result } = renderHook(() => useNearViewport(true));
+  act(() => result.current[0](document.createElement('div')));
+  await waitFor(() => expect(result.current[1]).toBe(true));
   vi.unstubAllGlobals();
 });
 
@@ -233,4 +238,21 @@ it('preloadPage: segmen dikenal memuat chunk halaman, segmen asing diabaikan', a
   await expect(preloadPage('')).resolves.toBeDefined();
   await expect(preloadPage('/peta')).resolves.toBeDefined();
   expect(preloadPage('/tidak-ada')).toBeUndefined();
+});
+
+it('prefetchData: Ringkasan memanaskan cache setelah sesi valid; halaman lain, tamu, dan galat diabaikan', async () => {
+  const at = (p: string) => new URL(p, 'http://x');
+  const c = createQueryClient();
+  expect(prefetchData(c, at('/peta'))).toBeUndefined();
+  let calls = mockApi({ 'GET /auth/me': { user: null } });
+  await prefetchData(c, at('/'));
+  expect(calls.map((x) => x.url)).toEqual(['/auth/me']);
+  const viewer = { id: 1, email: 'v@x', name: 'V', role: 'viewer' };
+  calls = mockApi({ 'GET /auth/me': { user: viewer }, 'GET /layers': LAYERS, 'GET /kpi': [], 'GET /kpi/layout': { cards: [] }, 'GET /stats/timeseries': [] });
+  const c2 = createQueryClient();
+  await prefetchData(c2, at('/?kec=Wates'));
+  expect(calls.map((x) => x.url).sort()).toEqual(['/auth/me', '/kpi', '/kpi/layout', '/layers', '/settings', '/stats/timeseries?kecamatan=Wates']);
+  expect(c2.getQueryData(['timeseries', 'Wates'])).toEqual([]);
+  mockApi({ 'GET /auth/me': { status: 500, body: { error: 'x' } } });
+  await expect(prefetchData(createQueryClient(), at('/'))).resolves.toBeUndefined();
 });

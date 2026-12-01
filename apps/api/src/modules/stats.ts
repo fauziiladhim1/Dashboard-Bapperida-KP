@@ -23,6 +23,65 @@ type Row = { key: string | null; count: number; lengthKm: number; areaHa: number
  * Statistik agregat per kelas atribut (default: classField layer).
  * Panjang (km) dan luas (ha) dihitung di geography sehingga akurat dalam meter.
  */
+/** Cache hasil keterpaparan per koneksi DB (per app di tes), kunci (kecamatan, versi layer & pengaturan). */
+const exposureCaches = new WeakMap<Sql, Map<string, unknown>>();
+
+/** Baris keterpaparan (lihat GET /stats/exposure). Juga dipanggil saat API start agar permintaan pertama tidak ±4 dtk. */
+export const exposureRows = async (sql: Sql, kecamatan?: string) => {
+  const cache = exposureCaches.get(sql) ?? new Map<string, unknown>();
+  exposureCaches.set(sql, cache);
+  // Definisi zona & objek dari tabel pengaturan (key `keterpaparan`), bukan dari kode.
+  const c = await getSetting(sql, 'keterpaparan');
+  const slugs = [c.zona.layer, c.sekolah.layer, c.faskes.layer, c.wisata.layer, c.jalan.layer, c.permukiman.layer];
+  const [ver] = await sql<{ v: string | null }[]>`
+    SELECT greatest((SELECT max(updated_at) FROM layers WHERE slug = ANY(${slugs})),
+                    (SELECT updated_at FROM pengaturan WHERE key = 'keterpaparan'))::text AS v`;
+  const cacheKey = `${kecamatan ?? ''}|${ver!.v}`;
+  if (!cache.has(cacheKey)) {
+    // layer_id di syarat join (bukan JOIN layers): tanpa ini indeks geom menarik semua fitur yang bbox-nya bersinggungan
+    // (ribuan poligon tutupan lahan) dan ST_Intersects dijalankan sebelum filter layer (±14 dtk -> ±4 dtk tanpa cache).
+    const lid = (slug: string) => sql`(SELECT id FROM layers WHERE slug = ${slug})`;
+    // Filter kecamatan: zona dipotong ke batas kecamatan SEKALI di `z`; objek yang bersinggungan dengan zona terpotong
+    // otomatis di kecamatan itu, jadi tidak ada lagi uji ST_Intersects tiap objek ke poligon kecamatan
+    // (Pengasih: 7 dtk tanpa cache sebelumnya). Panjang jalan / luas permukiman juga hanya bagian di dalam kecamatan.
+    const zoneGeom = kecamatan ? sql`ST_CollectionExtract(ST_Intersection(f.geom, (SELECT geom FROM k)), 3)` : sql`f.geom`;
+    const zoneInKec = kecamatan ? sql`AND ST_Intersects(f.geom, (SELECT geom FROM k))` : sql``;
+    // Objek = layer + (opsional) satu nilai atribut, mis. utilitas umum dengan jenis "Pendidikan". `a` = alias tabel.
+    const obj = (o: { layer: string; field?: string; nilai?: string }, a: 'u' | 'r' | 't') =>
+      sql`${sql.unsafe(a)}.layer_id = ${lid(o.layer)} ${o.field && o.nilai ? sql`AND ${sql.unsafe(a)}.properties->>${o.field} = ${o.nilai}` : sql``}`;
+    const rows = await sql`
+      WITH k AS MATERIALIZED (
+        SELECT ST_Union(a.geom) AS geom FROM features a JOIN layers al ON al.id = a.layer_id
+        WHERE al.slug = 'batas-administrasi' AND lower(${sql.unsafe(KECAMATAN_EXPR)}) = lower(${kecamatan ?? ''})
+      ), z AS MATERIALIZED (
+        SELECT f.id, f.properties->>${c.zona.jenis} AS jenis, ${zoneGeom} AS geom FROM features f
+        WHERE f.layer_id = ${lid(c.zona.layer)} AND f.properties->>${c.zona.field} = ${c.zona.nilai} ${zoneInKec}
+      ), titik AS (
+        SELECT z.jenis,
+          count(DISTINCT u.id) FILTER (WHERE ${obj(c.sekolah, 'u')})::int AS sekolah,
+          count(DISTINCT u.id) FILTER (WHERE ${obj(c.faskes, 'u')})::int AS faskes,
+          count(DISTINCT u.id) FILTER (WHERE ${obj(c.wisata, 'u')})::int AS wisata
+        FROM z JOIN features u ON u.layer_id IN (${lid(c.sekolah.layer)}, ${lid(c.faskes.layer)}, ${lid(c.wisata.layer)}) AND ST_Intersects(u.geom, z.geom)
+        GROUP BY 1
+      ), jalan AS (
+        SELECT z.jenis, sum(ST_Length(ST_Intersection(r.geom, z.geom)::geography)) / 1000 AS km
+        FROM z JOIN features r ON ${obj(c.jalan, 'r')} AND ST_Intersects(r.geom, z.geom)
+        GROUP BY 1
+      ), mukim AS (
+        SELECT z.jenis, sum(ST_Area(ST_Intersection(t.geom, z.geom)::geography)) / 10000 AS ha
+        FROM z JOIN features t ON ${obj(c.permukiman, 't')} AND ST_Intersects(t.geom, z.geom)
+        GROUP BY 1
+      )
+      SELECT j.jenis, coalesce(sekolah, 0) AS sekolah, coalesce(faskes, 0) AS faskes, coalesce(wisata, 0) AS wisata,
+        round(coalesce(km, 0)::numeric, 2)::float AS jalan_km, round(coalesce(ha, 0)::numeric, 1)::float AS permukiman_ha
+      FROM (SELECT DISTINCT jenis FROM z) j LEFT JOIN titik USING (jenis) LEFT JOIN jalan USING (jenis) LEFT JOIN mukim USING (jenis)
+      ORDER BY permukiman_ha DESC, jenis`;
+    if (cache.size > 50) cache.clear();
+    cache.set(cacheKey, rows);
+  }
+  return cache.get(cacheKey);
+};
+
 export const statsRouter = (sql: Sql): Router => {
   const router = Router();
 
@@ -51,7 +110,9 @@ export const statsRouter = (sql: Sql): Router => {
         SELECT ${key} AS key, count(*)::int AS count,
                round((sum(f.length_m) / 1000)::numeric, 2)::float AS length_km,
                round((sum(f.area_m2) / 10000)::numeric, 2)::float AS area_ha, ${total} AS value
-        FROM ${src} f WHERE ${layerScope(sql, layer)} ${only}
+        -- OFFSET 0 menahan subquery agar tidak diratakan: atribut turunan (ruas_props untuk ruas SK) dihitung sekali per
+        -- fitur, bukan sekali per rujukan (kunci grup + jumlah), separuh waktu kartu Kondisi Jalan.
+        FROM (SELECT * FROM ${src} f WHERE ${layerScope(sql, layer)} ${only} OFFSET 0) f
         GROUP BY 1 ORDER BY count DESC`);
       return;
     }
@@ -61,7 +122,7 @@ export const statsRouter = (sql: Sql): Router => {
       WITH k AS (
         SELECT ST_Union(a.geom) AS geom FROM features a JOIN layers al ON al.id = a.layer_id
         WHERE al.slug = 'batas-administrasi' AND lower(${sql.unsafe(KECAMATAN_EXPR)}) = lower(${kecamatan})
-      ), clipped AS (
+      ), clipped AS MATERIALIZED (
         SELECT ${key} AS key, CASE WHEN ST_CoveredBy(f.geom, k.geom) THEN f.geom ELSE ST_Intersection(f.geom, k.geom) END AS g, f.properties AS p
         FROM ${src} f, k WHERE ${layerScope(sql, layer)} ${only} AND ST_Intersects(f.geom, k.geom) AND NOT ST_Touches(f.geom, k.geom)
       )
@@ -107,15 +168,21 @@ export const statsRouter = (sql: Sql): Router => {
   });
 
   /**
-   * Rekap kondisi per ruas jalan (km), tabel non-spasial hasil import CSV. `matched` = nama ruas cocok dengan ruas SK
-   * (kunci join yang sama dengan ruas_props); false = baris survei tanpa geometri, tidak tampil di peta.
+   * Rekap kondisi per ruas jalan (km), tabel non-spasial hasil import CSV. `matched` = nomor atau nama ruas cocok dengan
+   * ruas SK (kunci join yang sama dengan ruas_props, migrasi 033); false = baris survei tanpa geometri, tidak tampil di peta.
    */
   router.get('/ruas-jalan', async (req, res) => {
     const { kecamatan, dari, sampai } = ruasQuery.parse(req.query);
+    // Kunci ruas SK dihitung sekali (CTE), lalu dicocokkan lewat hash: EXISTS + OR per baris survei sebelumnya
+    // memanggil ruas_key untuk semua ruas SK di tiap baris (415 x 415) dan membuat kartu jalan tampil ~4 dtk paling akhir.
     res.json(await sql`
+      WITH sk AS MATERIALIZED (
+        SELECT f.properties->>'nomor_ruas' AS nomor, ruas_key(f.properties->>'nama_ruas') AS k, ruas_key_rev(f.properties->>'nama_ruas') AS kr
+        FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
+      )
       SELECT kecamatan, wilayah, tahun, ruas, baik::float, sedang::float, rusak_ringan::float, rusak_berat::float, perbaikan::float,
-        EXISTS (SELECT 1 FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
-                WHERE r.ruas_k IN (ruas_key(f.properties->>'nama_ruas'), ruas_key_rev(f.properties->>'nama_ruas'))) AS matched
+        coalesce(r.nomor IN (SELECT nomor FROM sk WHERE nomor IS NOT NULL), false)
+          OR coalesce(r.ruas_k IN (SELECT k FROM sk WHERE k IS NOT NULL UNION SELECT kr FROM sk WHERE kr IS NOT NULL), false) AS matched
       FROM ruas_jalan r WHERE ${kecamatan ? sql`lower(kecamatan) = lower(${kecamatan})` : sql`true`}
         AND tahun >= ${dari ?? 0} AND tahun <= ${sampai ?? 9999}
       ORDER BY wilayah, ruas`);
@@ -204,59 +271,9 @@ export const statsRouter = (sql: Sql): Router => {
    * jadi luas/panjang tidak terhitung ganda; titik dihitung DISTINCT. `kecamatan`: hanya objek di kecamatan itu.
    * ponytail: cache di memori per (kecamatan, versi layer); pindah ke materialized view bila data membesar.
    */
-  const exposureCache = new Map<string, unknown>();
   router.get('/exposure', async (req, res) => {
     const { kecamatan } = statsQuery.parse(req.query);
-    // Definisi zona & objek dari tabel pengaturan (key `keterpaparan`), bukan dari kode.
-    const c = await getSetting(sql, 'keterpaparan');
-    const slugs = [c.zona.layer, c.sekolah.layer, c.faskes.layer, c.wisata.layer, c.jalan.layer, c.permukiman.layer];
-    const [ver] = await sql<{ v: string | null }[]>`
-      SELECT greatest((SELECT max(updated_at) FROM layers WHERE slug = ANY(${slugs})),
-                      (SELECT updated_at FROM pengaturan WHERE key = 'keterpaparan'))::text AS v`;
-    const cacheKey = `${kecamatan ?? ''}|${ver!.v}`;
-    if (!exposureCache.has(cacheKey)) {
-      // layer_id di syarat join (bukan JOIN layers): tanpa ini indeks geom menarik semua fitur yang bbox-nya bersinggungan
-      // (ribuan poligon tutupan lahan) dan ST_Intersects dijalankan sebelum filter layer (±14 dtk -> ±4 dtk tanpa cache).
-      const lid = (slug: string) => sql`(SELECT id FROM layers WHERE slug = ${slug})`;
-      // Filter kecamatan: zona dipotong ke batas kecamatan SEKALI di `z`; objek yang bersinggungan dengan zona terpotong
-      // otomatis di kecamatan itu, jadi tidak ada lagi uji ST_Intersects tiap objek ke poligon kecamatan
-      // (Pengasih: 7 dtk tanpa cache sebelumnya). Panjang jalan / luas permukiman juga hanya bagian di dalam kecamatan.
-      const zoneGeom = kecamatan ? sql`ST_CollectionExtract(ST_Intersection(f.geom, (SELECT geom FROM k)), 3)` : sql`f.geom`;
-      const zoneInKec = kecamatan ? sql`AND ST_Intersects(f.geom, (SELECT geom FROM k))` : sql``;
-      // Objek = layer + (opsional) satu nilai atribut, mis. utilitas umum dengan jenis "Pendidikan". `a` = alias tabel.
-      const obj = (o: { layer: string; field?: string; nilai?: string }, a: 'u' | 'r' | 't') =>
-        sql`${sql.unsafe(a)}.layer_id = ${lid(o.layer)} ${o.field && o.nilai ? sql`AND ${sql.unsafe(a)}.properties->>${o.field} = ${o.nilai}` : sql``}`;
-      const rows = await sql`
-        WITH k AS MATERIALIZED (
-          SELECT ST_Union(a.geom) AS geom FROM features a JOIN layers al ON al.id = a.layer_id
-          WHERE al.slug = 'batas-administrasi' AND lower(${sql.unsafe(KECAMATAN_EXPR)}) = lower(${kecamatan ?? ''})
-        ), z AS MATERIALIZED (
-          SELECT f.id, f.properties->>${c.zona.jenis} AS jenis, ${zoneGeom} AS geom FROM features f
-          WHERE f.layer_id = ${lid(c.zona.layer)} AND f.properties->>${c.zona.field} = ${c.zona.nilai} ${zoneInKec}
-        ), titik AS (
-          SELECT z.jenis,
-            count(DISTINCT u.id) FILTER (WHERE ${obj(c.sekolah, 'u')})::int AS sekolah,
-            count(DISTINCT u.id) FILTER (WHERE ${obj(c.faskes, 'u')})::int AS faskes,
-            count(DISTINCT u.id) FILTER (WHERE ${obj(c.wisata, 'u')})::int AS wisata
-          FROM z JOIN features u ON u.layer_id IN (${lid(c.sekolah.layer)}, ${lid(c.faskes.layer)}, ${lid(c.wisata.layer)}) AND ST_Intersects(u.geom, z.geom)
-          GROUP BY 1
-        ), jalan AS (
-          SELECT z.jenis, sum(ST_Length(ST_Intersection(r.geom, z.geom)::geography)) / 1000 AS km
-          FROM z JOIN features r ON ${obj(c.jalan, 'r')} AND ST_Intersects(r.geom, z.geom)
-          GROUP BY 1
-        ), mukim AS (
-          SELECT z.jenis, sum(ST_Area(ST_Intersection(t.geom, z.geom)::geography)) / 10000 AS ha
-          FROM z JOIN features t ON ${obj(c.permukiman, 't')} AND ST_Intersects(t.geom, z.geom)
-          GROUP BY 1
-        )
-        SELECT j.jenis, coalesce(sekolah, 0) AS sekolah, coalesce(faskes, 0) AS faskes, coalesce(wisata, 0) AS wisata,
-          round(coalesce(km, 0)::numeric, 2)::float AS jalan_km, round(coalesce(ha, 0)::numeric, 1)::float AS permukiman_ha
-        FROM (SELECT DISTINCT jenis FROM z) j LEFT JOIN titik USING (jenis) LEFT JOIN jalan USING (jenis) LEFT JOIN mukim USING (jenis)
-        ORDER BY permukiman_ha DESC, jenis`;
-      if (exposureCache.size > 50) exposureCache.clear();
-      exposureCache.set(cacheKey, rows);
-    }
-    res.json(exposureCache.get(cacheKey));
+    res.json(await exposureRows(sql, kecamatan));
   });
 
   /** Garis batas Kabupaten (gabungan kalurahan, disederhanakan ±50 m): masker raster InaRISK & uji titik klik di peta. */

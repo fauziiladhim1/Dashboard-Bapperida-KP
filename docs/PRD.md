@@ -35,19 +35,28 @@ Alur akun: pengguna mendaftar (nama, NIP opsional, email, password), status **me
 
 ## 4. Data
 
-| Layer | Geometri | Atribut utama (kelas simbol) | Catatan |
-|---|---|---|---|
-| Batas Administrasi | Poligon | `kecamatan`, `kalurahan` | Dipakai untuk filter dan statistik per kecamatan |
-| Kondisi Jalan 2026 | Garis | `nama_ruas`, `status`, **`kondisi`**, `perkerasan`, `lebar_m` | Panjang dihitung otomatis (km) |
-| Potensi Bencana | Poligon | `jenis`, **`tingkat`** | Luas dihitung otomatis (ha) |
-| Penggunaan Lahan | Poligon | **`kelas`**, `keterangan` | Sumber untuk Kawasan Pertanian |
-| Kawasan Pertanian | Poligon | turunan PL: `kelas` ∈ Sawah Irigasi, Sawah Tadah Hujan, Ladang, Perkebunan, Perkebunan Campuran, Tanaman Campuran | Baca-saja, tanpa duplikasi data |
-| Kelengkapan Utilitas Umum | Titik | `nama`, **`jenis`**, `kondisi` | |
-| Kawasan Strategis | Poligon | `nama`, **`jenis`** (SRS, Aerotropolis, Penyangga KSPN Borobudur, Geopark) | |
-| Status Tanah | Poligon | **`status`**, `no_sertipikat` | |
-| PJU | Titik | `kode`, `jenis_lampu`, `daya_watt`, **`kondisi`** | |
-| Kawasan Pariwisata | Poligon | `nama`, **`jenis`** | |
-| Data pendukung (menyusul) | Bebas | Ditentukan saat membuat layer | Dibuat lewat menu Data, tombol Layer baru |
+Daftar ini mengikuti tabel `layers` per Desember 2026 (15 layer data + 3 layer catatan). Atribut tebal adalah kelas simbol (`style.classField`).
+
+| Layer (slug) | Kategori | Geometri | Atribut utama | Fitur |
+|---|---|---|---|---|
+| Batas Administrasi (`batas-administrasi`) | Dasar | Poligon | `kecamatan`, `kalurahan` | 88 |
+| Ruas Jalan Kabupaten (`jalan-kabupaten`) | Infrastruktur | Garis | `nama_ruas`, `nomor_ruas`, `fungsi`, **`kondisi`** (dari survei `ruas_jalan` per tahun) | 415 |
+| Jalan Provinsi (`jalan-provinsi`) | Infrastruktur | Garis | `nama_ruas`, `nomor_ruas`, `fungsi` | 22 |
+| Jalan Nasional (`jalan-nasional`) | Infrastruktur | Garis | `nama_ruas`, `nomor_ruas`, `fungsi` | 4 |
+| Penerangan Jalan Umum (`pju`) | Infrastruktur | Titik | **`jenis_lampu`**, `daya_watt`, `tahun_pasang` | 917 |
+| Kelengkapan Utilitas Umum (`utilitas-umum`) | Infrastruktur | Titik | `nama`, **`jenis`**, `kondisi` | 1.065 |
+| Potensi Bencana (`potensi-bencana`) | Kebencanaan | Poligon | `jenis_bahaya`, **`kelas`**, `luas_ha` | 1.261 |
+| Destinasi Pariwisata (`destinasi-pariwisata`) | Pariwisata | Titik | `nama`, **`kawasan`** (KPPD/KSPD) | 140 |
+| Geoheritage Geopark (`geopark`) | Pariwisata | Poligon | **`geosite`**, `kalurahan`, `kecamatan` | 5 |
+| Kawasan Kumuh 2025-2029 (`kawasan-kumuh`) | Permukiman | Poligon | **`kawasan`**, `tingkat`, `prioritas` | 68 |
+| Penduduk Miskin (`penduduk-miskin`) | Sosial | Poligon | `kalurahan`, `tahun`, `jumlah` | 264 |
+| Kawasan Aerotropolis (`aerotropolis`) | Tata Ruang | Poligon | **`zona`**, `pola`, `luas_ha` | 7 |
+| Kawasan Strategis (`kawasan-strategis`) | Tata Ruang | Poligon | **`nama`**, `jenis`, `kalurahan`, `kecamatan` | 4 |
+| Rencana Pola Ruang (`penggunaan-lahan`) | Tata Ruang | Poligon | `kelas`, **`pola_ruang`**, `kesesuaian` | 2.879 |
+| Tutupan Lahan (`tutupan-lahan`) | Tata Ruang | Poligon | **`kelas`** | 3.839 |
+| Rencana Titik / Garis / Area (`catatan-*`) | Catatan Rencana | Titik/Garis/Poligon | `judul`, `catatan` | dibuat pengguna |
+
+Panjang (km) dan luas (ha) dihitung otomatis dengan geometri `geography`. Layer baru dibuat lewat menu Data, tombol Layer baru.
 
 Format rinci dan aturan atribut ada di [DATA-GUIDE.md](DATA-GUIDE.md).
 

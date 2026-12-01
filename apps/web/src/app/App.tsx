@@ -4,8 +4,8 @@ import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppShell } from '@/components/layout/AppShell';
 import { Loading } from '@/components/common/Loading';
-import { can, useMe } from '@/hooks/use-auth';
-import { ApiError } from '@/lib/api';
+import { can, meQuery, useMe } from '@/hooks/use-auth';
+import { ApiError, endpoints } from '@/lib/api';
 import { ErrorPage } from '@/features/errors/ErrorPage';
 import { PrefsProvider } from '@/lib/prefs';
 import type { Role } from '@/lib/types';
@@ -39,6 +39,23 @@ const BY_SEGMENT: Record<string, () => Promise<unknown>> = {
  */
 export function preloadPage(pathname: string) {
   return BY_SEGMENT[pathname.split('/')[1] ?? '']?.();
+}
+
+/**
+ * Data awal Ringkasan diminta begitu sesi terjawab, paralel dengan unduhan chunk halaman. Tanpa ini query baru
+ * berangkat setelah semua chunk OverviewPage tiba dan dievaluasi (±1 dtk di HTTP/1.1 lokal). Kunci & fungsi sama
+ * dengan hook pemakainya, jadi halaman langsung memakai hasil di cache.
+ */
+export function prefetchData(client: QueryClient, url: URL) {
+  if (url.pathname !== '/') return;
+  const kec = url.searchParams.get('kec') ?? undefined;
+  return client.fetchQuery(meQuery).then((user) => user && Promise.all([
+    client.prefetchQuery({ queryKey: ['layers'], queryFn: endpoints.layers }),
+    client.prefetchQuery({ queryKey: ['settings'], queryFn: endpoints.settings }),
+    client.prefetchQuery({ queryKey: ['kpi'], queryFn: endpoints.kpis }),
+    client.prefetchQuery({ queryKey: ['layout'], queryFn: endpoints.layout }),
+    client.prefetchQuery({ queryKey: ['timeseries', kec], queryFn: () => endpoints.timeseries(kec) }),
+  ]), () => undefined);
 }
 
 export const createQueryClient = () => {

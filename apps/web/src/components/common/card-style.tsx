@@ -22,7 +22,9 @@ export const TONES: Record<Exclude<CardTone, `#${string}`>, string> = {
   danger: 'bg-danger/10 text-danger', muted: 'bg-default text-muted',
 };
 
-export type CardStyle = Pick<LayoutCard, 'title' | 'note' | 'icon' | 'tone' | 'foot' | 'footOff' | 'sub' | 'delta' | 'legend' | 'caption' | 'arrange'>;
+export type CardStyle = Pick<LayoutCard, 'title' | 'note' | 'icon' | 'tone' | 'foot' | 'footOff' | 'sub' | 'delta' | 'legend' | 'caption' | 'arrange' | 'topic'>;
+/** Pilihan templat kartu bawaan di dialog edit: penempatan isi (`arrange`) atau data grafik (`topic`, kartu Tren). */
+export type Choice = { field: 'arrange' | 'topic'; label: string; items: { id: string; label: string }[] };
 /** Teks kartu yang bisa diedit sebagai template: keterangan angka, pembanding, judul legenda, keterangan grafik. */
 export type Slot = 'sub' | 'delta' | 'legend' | 'caption';
 

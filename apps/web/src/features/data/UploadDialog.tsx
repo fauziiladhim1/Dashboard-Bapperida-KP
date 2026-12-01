@@ -106,7 +106,7 @@ export function UploadDialog({ layer, onClose, onSaved }: Props) {
             <span className="text-xs text-muted">{file ? t('up.size', { size: fileSize(file.size) }) : t('up.orClick')}</span>
             {!file && <span className="text-xs text-muted">{[t('up.req.files'), t('up.req.size'), t('up.req.crs')].join(', ')}</span>}
           </span>
-          <input type="file" accept=".zip,.geojson,.json,application/zip,application/geo+json,application/json" className="sr-only" aria-label={t('up.file')} onChange={(e) => pick(e.target.files?.[0])} />
+          <input type="file" accept=".zip,.geojson,.json,.csv,application/zip,application/geo+json,application/json,text/csv" className="sr-only" aria-label={t('up.file')} onChange={(e) => pick(e.target.files?.[0])} />
         </m.label>
         </section>
 

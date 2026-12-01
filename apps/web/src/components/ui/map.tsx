@@ -2727,6 +2727,7 @@ function MapClusterLayer<
 export {
   Map,
   useMap,
+  loadMapLibre,
   MapMarker,
   MarkerContent,
   MarkerPopup,

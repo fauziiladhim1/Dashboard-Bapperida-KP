@@ -173,3 +173,17 @@ export const parseRuasSk = (p: Record<string, unknown>) => {
     panjang_km: Number.isFinite(Number(p.Panjang)) ? Math.round(Number(p.Panjang) * 1000) / 1000 : null,
   };
 };
+
+/**
+ * FORM DD-1 (Data Dasar Prasarana Jalan, xlsx DPUPKP): satu baris per ruas mulai baris 9. Kolom: 0 no ruas, 1 sub,
+ * 2 nama ruas, 3 kecamatan, 4 panjang km, 12/14/16/18 km baik/sedang/rusak ringan/rusak berat. Baris Jumlah &
+ * Persentase di akhir tidak bernama ruas, jadi terbuang oleh syarat nama + kecamatan + panjang berupa angka.
+ */
+export const parseDd1 = (rows: unknown[][]) => {
+  const km = (v: unknown) => (typeof v === 'number' ? v : Number(String(v ?? '').replace(',', '.')) || 0);
+  return rows.filter((r) => typeof r[2] === 'string' && r[2].trim() && typeof r[4] === 'number' && r[3]).map((r) => ({
+    nomor: `${String(r[0]).trim()}${r[1] && String(r[1]) !== '0' ? `.${String(r[1]).trim()}` : ''}`,
+    ruas: String(r[2]).trim(), kecamatan: String(r[3]).trim(), panjang: km(r[4]),
+    baik: km(r[12]), sedang: km(r[14]), rusakRingan: km(r[16]), rusakBerat: km(r[18]),
+  }));
+};

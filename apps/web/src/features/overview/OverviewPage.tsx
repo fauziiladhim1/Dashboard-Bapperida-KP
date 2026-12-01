@@ -3,6 +3,7 @@ import { AddKpiTile, KpiActions, KpiTile } from './CustomKpis';
 import { KpiDialog } from './KpiDialog';
 import { HazardExposure } from './insights';
 import { arrange, Board, useLayout, withSpan, type BoardEntry } from './layout';
+import { Loading } from '@/components/common/Loading';
 import { retryOf, useStats } from './use-stats';
 import { useCallback, useMemo, useState } from 'react';
 import { ArrowRight, Bulb, ChartLine, Database, Persons, TriangleExclamation } from '@gravity-ui/icons';
@@ -14,7 +15,7 @@ import { Panel } from '@/components/common/Panel';
 import { YearNote, YearRange, YearSelect } from '@/components/common/YearRange';
 import { canEdit, useMe } from '@/hooks/use-auth';
 import { endpoints } from '@/lib/api';
-import { fmt, fmtCompact, fmtLongDate, greetingKey, pct } from '@/lib/format';
+import { fmt, fmtCompact, fmtDate, fmtLongDate, greetingKey, pct } from '@/lib/format';
 import { usePrefs } from '@/lib/prefs';
 import { cn } from '@/lib/utils';
 import { DICT, type Key } from '@/lib/i18n';
@@ -23,12 +24,16 @@ import { latestVersions, patchParams, useYear, useYearRange, yearGaps } from '@/
 import { classLabel, colorOf } from '@/lib/layer-style';
 import type { CustomKpi, CustomKpiInput, Layer, LayoutCard, StatRow } from '@/lib/types';
 import { FilterChip } from '@/components/common/FilterChip';
-import { Breakdown, LEGEND_BOX, LEGEND_TITLE, MiniDonut, pickChart, haLabel, LandCover, HazardCard, incomparableYears, PolaRuang, HeroKpi, Kpi, MiniMap, RankBars, ROAD_PARTS, RoadOverview, Spark, sum, TimeSeries } from './widgets';
+import { Breakdown, LEGEND_BOX, LEGEND_TITLE, MiniDonut, pickChart, haLabel, LAND_TOP, LandCover, HazardCard, incomparableYears, PolaRuang, HeroKpi, Kpi, MiniMap, RankBars, ROAD_PARTS, RoadOverview, Spark, sum, TimeSeries } from './widgets';
 import { ArrowRotateLeft, ArrowUturnCcwLeft, ArrowUturnCwRight, Check, Droplet, Pencil, Wrench } from '@gravity-ui/icons';
 import { Tip } from '@/components/common/Tip';
 import { useUndoKeys } from '@/lib/use-history';
 
 /** Komposisi satu keseluruhan (jenis lampu, jenis fasilitas): bentuk grafik dipilih dari data (donut bila kategori sedikit). */
+/** Label topik grafik Tren (sama dengan dropdown "Analisis" di kartu). */
+const TOPIC_LABEL = { kemiskinan: 'ov.topicPoverty', wilayah: 'ov.topicPovertyArea', jalan: 'ov.topicRoad', pju: 'ov.topicPju',
+  pjuTotal: 'ov.topicPjuTotal', pjuWatt: 'ov.topicPjuWatt', layer: 'ov.topicLayer' } as const;
+
 const Composition = (p: Parameters<typeof Breakdown>[0]) =>
   pickChart(p.items.map((i) => i.key)) === 'donut' ? <MiniDonut {...p} /> : <Breakdown {...p} />;
 
@@ -50,14 +55,17 @@ export default function OverviewPage() {
   const pjuQ = useStats('pju', kec, on('pju'));
   // Ruas SK per kelas kondisi. Kelas dihitung API dari tabel survei (survei terakhir <= tahun global, ambang 20%, join
   // nama ruas; fungsi SQL ruas_props); SHP hanya geometri + nama. Panjang = atribut resmi panjang_km SK, bukan geometri.
-  const jalanQ = useStats('jalan-kabupaten', kec, on('jalan-kabupaten'), { by: 'kondisi', sum: 'panjang_km', tahun });
+  // Tunggu tahun global (dari daftar tahun berdata): tanpa ini kueri tanpa tahun ikut terkirim lalu dibuang, membebani API.
+  const jalanQ = useStats('jalan-kabupaten', kec, on('jalan-kabupaten') && tahun !== undefined, { by: 'kondisi', sum: 'panjang_km', tahun });
   // Kelas kondisi yang dimatikan di kartu Kondisi Jalan: ikut menyaring garis ruas di peta mini.
   const [roadHidden, setRoadHidden] = useState<string[]>([]);
   // Mode "Edit ringkasan" (editor): kelola KPI kustom di tempat. Di luar mode ini Ringkasan hanya tampilan baca.
   const [editing, setEditing] = useState(false);
   // Tata letak kartu (urutan, lebar, tersembunyi) dari DB; resep KPI kustom dari tabel `kpi`.
   const layout = useLayout();
-  const kpis = useQuery({ queryKey: ['kpi'], queryFn: endpoints.kpis }).data ?? [];
+  const kpiQ = useQuery({ queryKey: ['kpi'], queryFn: endpoints.kpis });
+  const kpis = kpiQ.data ?? [];
+  const boardReady = layout.ready && !kpiQ.isPending;
   // `replaces`: kartu bawaan yang isinya diubah; disimpan sebagai KPI kustom di posisinya, kartu bawaan disembunyikan.
   const [kpiDialog, setKpiDialog] = useState<{ kpi?: CustomKpi; template?: CustomKpiInput; replaces?: string } | null>(null);
   // Ctrl+Z / Ctrl+Y di mode edit = urungkan/ulangi tata letak (builder KPI punya riwayatnya sendiri saat terbuka).
@@ -73,22 +81,29 @@ export default function OverviewPage() {
   }, []);
   const mapHidden = useMemo(() => ({ 'jalan-kabupaten': roadHidden }), [roadHidden]);
   const bahayaQ = useStats('potensi-bencana', kec, on('potensi-bencana'), { by: 'jenis_bahaya', where: 'kelas', eq: 'Tinggi' });
+  // Tanggal ambil InaRISK sebenarnya (atribut fitur), bukan `updatedAt` layer yang ikut naik saat gaya/field layer diubah.
+  const ambilQ = useStats('potensi-bencana', undefined, on('potensi-bencana'), { by: 'tanggal_ambil' });
   const batasQ = useStats('batas-administrasi', kec, on('batas-administrasi'), { by: 'kecamatan' });
   // Luas rencana pola ruang per kelas (treemap); layer statis, ikut filter kecamatan.
-  const polaQ = useStats('penggunaan-lahan', kec, on('penggunaan-lahan'), { by: 'pola_ruang' });
+  const polaQ = useStats('penggunaan-lahan', kec, on('penggunaan-lahan'), { by: bySlug('penggunaan-lahan')?.style.classField ?? 'pola_ruang' });
   // Tutupan lahan aktual (RBI, SHP Audit 2024) per kelas: total luas + komposisi; bukan rencana pola ruang.
-  const tutupanQ = useStats('tutupan-lahan', kec, on('tutupan-lahan'), { by: 'kelas' });
+  const tutupanQ = useStats('tutupan-lahan', kec, on('tutupan-lahan'), { by: bySlug('tutupan-lahan')?.style.classField ?? 'kelas' });
   // Standar Pelayanan Minimal: fasilitas pendidikan + kesehatan dari utilitas umum.
   const utilQ = useStats('utilitas-umum', kec, on('utilitas-umum'), { by: 'jenis' });
   const [pju, jalan] = [pjuQ.data, jalanQ.data];
   // Rincian KPI: kelas terbanyak dulu. Kawasan wisata tanpa nama dilewati (label kosong).
   // Baris statistik hanya ada bila layernya ada (useStats `enabled`), jadi `layer!` aman.
-  const top = (rows: StatRow[] | undefined, layer: Layer | undefined, named = false) =>
-    [...(rows ?? [])].filter((r) => !named || r.key).sort((a, b) => b.count - a.count)
-      .map((r) => ({ key: r.key ?? '', label: r.key ? classLabel(layer!.style, r.key) : t('ov.noClass'), value: r.count, color: colorOf(layer!.style, r.key) }));
+  const top = (rows: StatRow[] | undefined, layer: Layer | undefined, named = false, by: 'count' | 'areaHa' = 'count') =>
+    [...(rows ?? [])].filter((r) => !named || r.key).sort((a, b) => b[by] - a[by])
+      .map((r) => ({ key: r.key ?? '', label: r.key ? classLabel(layer!.style, r.key) : t('ov.noClass'), value: r[by], color: colorOf(layer!.style, r.key) }));
   // KPI tutupan lahan: total luas semua kelas (kelas kosong ikut total).
   const tutupan = tutupanQ.data;
   const tutupanTotal = sum(tutupan, 'areaHa');
+  const tutupanLayer = bySlug('tutupan-lahan');
+  const tutupanKelas = (tutupan ?? []).filter((r) => r.key && r.areaHa > 0).length;
+  // Pola ruang: kelas terluas = isian bawaan keterangan angka utama (template bisa diedit).
+  const polaTop = [...(polaQ.data ?? [])].filter((r) => r.key && r.areaHa > 0).sort((a, b) => b.areaHa - a.areaHa)[0];
+  const polaTotal = sum(polaQ.data, 'areaHa');
   const util = utilQ.data;
   // Utilitas umum: semua jenis fasilitas; rincian = 3 jenis terbanyak (urutan & warna dari `top`, sama dengan PJU).
   /** Tautan kartu KPI: Peta dengan layer KPI menyala, tahun global ikut. */
@@ -161,6 +176,14 @@ export default function OverviewPage() {
     return fill(layout.cards.find((c) => c.key === card)?.[slot] || DICT[lang][key], vars);
   };
 
+  // Keterangan bawah bawaan sebagai teks (bukan JSX): tampil di kartu dan langsung jadi isi kolomnya di dialog edit.
+  const roadFoot = `${t('ov.roadClassNote')}${unmatched > 0 ? ` ${t('ov.roadUnmatched', { n: fmt(unmatched) })}` : ''}`;
+  const hazardLayer = bySlug('potensi-bencana');
+  // Tanggal ambil = atribut `tanggal_ambil` terbaru; data unggahan (tanpa atribut itu) memakai tanggal ubah layer.
+  const takenOn = ambilQ.data?.map((r) => r.key).filter(Boolean).sort().at(-1) ?? hazardLayer?.updatedAt;
+  const hazardFoot = hazardLayer?.sumber
+    ? `${t('ov.hazardNote')} ${t('map.source')} ${hazardLayer.sumber}${takenOn ? `, ${t('ov.takenOn', { date: fmtDate(takenOn) })}` : ''}.` : undefined;
+  const exposureFoot = t('ins.exposureNote');
   // Kartu Ringkasan; juga dipakai builder KPI untuk menyimpan lebar kartu (urutan tata letak lengkap).
   const entries: BoardEntry[] = [
     { key: 'hero', label: t('ov.poor'), span: 12, node: (
@@ -181,15 +204,15 @@ export default function OverviewPage() {
         {poorLast && tahun !== undefined && poorLast.tahun !== tahun && <YearNote tahun={tahun} year={poorLast.tahun} />}
       </HeroKpi>
     ) },
-    { key: 'road', label: t('ov.kpiRoad'), span: 4, node: (
+    { key: 'road', label: t('ov.kpiRoad'), span: 4, foot: roadFoot, node: (
       <div ref={kpiRow} className="h-full">
       {/* Nilai dalam per-10 km: AnimatedNumber membulatkan ke bilangan bulat, desimal km dikembalikan di format. */}
       <Kpi tone="bad" icon={TriangleExclamation} label={t('ov.kpiRoad')} value={mantap && Math.round(mantap.rusakBerat * 10)} format={(n) => t('ov.kmBad', { km: fmt(n / 10) })}
-          loading={allLayers.isPending || jalanQ.loading || ruas.isLoading} to={peta('jalan-kabupaten')} foot={false}
+          loading={allLayers.isPending || series.isPending || jalanQ.loading || ruas.isLoading} to={peta('jalan-kabupaten')} foot={false}
           sub={mantap && jalan ? tx('road', 'sub', 'ov.kpiRoadSub', { pct: fmt(Math.round(mantap.pct)), surveyKm: fmt(Math.round(mantap.total)), n: fmt(roadSurveyed), total: fmt(sum(jalan, 'count')), tahun: ruasYear }) : undefined}
           delta={roadDiff ? { text: tx('road', 'delta', 'ov.kpiYoY', { delta: `${signedN(roadDiff)} km`, tahun: prevSurvey }), up: roadDiff > 0, bad: roadDiff > 0 } : undefined}>
           {/* Rincian per kelas (termasuk belum disurvei, porsi dari seluruh ruas SK); klik kelas = saring peta mini. */}
-          <RoadOverview network={jalan} layer={bySlug('jalan-kabupaten')} unmatched={unmatched} hiddenKelas={roadHidden} onHiddenKelas={setRoadHidden} />
+          <RoadOverview network={jalan} layer={bySlug('jalan-kabupaten')} foot={roadFoot} hiddenKelas={roadHidden} onHiddenKelas={setRoadHidden} />
         </Kpi>
       </div>
     ) },
@@ -218,28 +241,38 @@ export default function OverviewPage() {
       <div className="flex h-full flex-col [&>*]:flex-1" style={{ minHeight: kpiH || undefined }}>
       <Kpi wide bare icon={Droplet} label={t('ov.kpiSawah')} value={tutupan ? Math.round(tutupanTotal) : null} format={haLabel}
           loading={allLayers.isPending || tutupanQ.loading} to={peta('tutupan-lahan')}>
-          <LandCover rows={tutupan ?? []} layer={bySlug('tutupan-lahan')} total={tutupanTotal} />
+          <LandCover parts={top(tutupan, tutupanLayer, false, 'areaHa')} total={tutupanTotal}
+            head={tutupanLayer?.fields.find((f) => f.key === tutupanLayer.style.classField)?.label ?? t('ov.kpiSawah')}
+            sub={tx('tutupan', 'sub', 'ov.kpiLandSub', { n: fmt(tutupanKelas), top: fmt(Math.min(LAND_TOP, tutupanKelas)), total: haLabel(Math.round(tutupanTotal)) })} />
         </Kpi>
       </div>
     ) },
     // Peta + potensi bencana berdampingan; tombol kelas di KPI Kondisi jalan menyaring peta ini.
     { key: 'minimap', label: t('ov.mapTitle'), span: 7, node: <MiniMap layers={layers} kecamatan={kec} gaps={yearGaps(all, tahun)} tahun={tahun} hidden={mapHidden}
       defer={allLayers.isPending || series.isPending || jalanQ.loading || pjuQ.loading || utilQ.loading || tutupanQ.loading} /> },
-    { key: 'hazard', label: t('ov.hazard'), span: 5, node: (
-      <HazardCard rows={bahayaQ.data ?? []} totalHa={sum(batasQ.data, 'areaHa')} layer={bySlug('potensi-bencana')}
-        loading={allLayers.isPending || bahayaQ.loading} retry={bahayaQ.retry} />
+    { key: 'hazard', label: t('ov.hazard'), span: 5, foot: hazardFoot, node: (
+      <HazardCard rows={bahayaQ.data ?? []} totalHa={sum(batasQ.data, 'areaHa')}
+        loading={allLayers.isPending || bahayaQ.loading} retry={bahayaQ.retry} foot={hazardFoot} />
     ) },
     // Analisis untuk keputusan: fasilitas, jalan, dan permukiman yang terpapar zona bahaya tinggi.
-    { key: 'exposure', label: t('ins.exposure'), span: 12, node: <HazardExposure kecamatan={kec} /> },
+    { key: 'exposure', label: t('ins.exposure'), span: 12, foot: exposureFoot,
+      choices: [{ field: 'arrange', label: t('style.arrange'), items: (['auto', 'stack', 'panorama'] as const).map((id) => ({ id, label: t(`ins.arr.${id}`) })) }], node: <HazardExposure kecamatan={kec} legend={tx('exposure', 'legend', 'ins.byHazard')} foot={exposureFoot} /> },
     // Tren selebar penuh (sumbu waktu butuh lebar).
-    { key: 'trend', label: t('ov.trend'), span: 12, node: (
+    { key: 'trend', label: t('ov.trend'), span: 12, choices: [
+      // Data grafik: topik bawaan (kosong = topik dengan tahun berdata terbanyak); topik tanpa data kembali ke bawaan.
+      { field: 'topic', label: t('ov.analysis'), items: [{ id: '', label: t('trend.auto') },
+        ...(['kemiskinan', 'wilayah', 'jalan', 'pju', 'pjuTotal', 'pjuWatt', 'layer'] as const).map((id) => ({ id, label: t(TOPIC_LABEL[id]) }))] },
+      { field: 'arrange', label: t('style.arrange'), items: (['auto', 'stack', 'panorama'] as const).map((id) => ({ id, label: t(`trend.arr.${id}`) })) },
+    ], node: (
       <Panel icon={ChartLine} title={t('ov.trend')} className="h-full"
         action={<YearRange years={range.years} dari={range.dari} sampai={range.sampai} onChange={range.set} onReset={range.reset} isFull={range.isFull} className="w-full sm:w-auto" />}>
-        <TimeSeries points={points} loading={series.isPending} retry={retryOf(series)} />
+        <TimeSeries points={points} loading={series.isPending} retry={retryOf(series)}
+          onTopic={editing ? (topic) => layout.save(arrange(layout.cards, entries).map((c) => (c.key === 'trend' ? { ...c, topic } : c))) : undefined} />
       </Panel>
     ) },
     // Pola ruang selebar penuh (treemap butuh lebar).
-    { key: 'pola', label: t('ov.pola'), span: 12, node: <PolaRuang rows={polaQ.data ?? []} layer={bySlug('penggunaan-lahan')} loading={allLayers.isPending || polaQ.loading} retry={polaQ.retry} /> },
+    { key: 'pola', label: t('ov.pola'), span: 12, node: <PolaRuang parts={top(polaQ.data, bySlug('penggunaan-lahan'), false, 'areaHa')} loading={allLayers.isPending || polaQ.loading} retry={polaQ.retry}
+      sub={tx('pola', 'sub', 'ov.polaKpiSub', { kelas: polaTop?.key ? classLabel(bySlug('penggunaan-lahan')!.style, polaTop.key) : '…', pct: polaTop ? pct(polaTop.areaHa, polaTotal) : '…', total: haLabel(Math.round(polaTotal)) })} /> },
   ];
 
   // Kartu bawaan yang setara satu resep KPI (jumlah/luas per kelas): pensil membuka builder dengan resep itu.
@@ -250,20 +283,28 @@ export default function OverviewPage() {
   const templates: Record<string, CustomKpiInput> = {
     pju: recipe('pju', t('ov.kpiPju'), { unit: t('ov.points', { n: '' }).trim() }),
     util: recipe('utilitas-umum', t('ov.kpiSpm'), { byField: 'jenis', unit: t('ov.facilities', { n: '' }).trim() }),
-    // Tabel kelas terluas (10 teratas + Lainnya + Total), paling dekat dengan tabel kelompok kartu bawaannya.
-    tutupan: recipe('tutupan-lahan', t('ov.kpiSawah'), { measure: 'area_ha', byField: 'kelas', chart: 'table', topN: 10 }),
+    // Tabel kelas terluas (5 teratas + Lainnya + Total), sama dengan kartu bawaannya.
+    tutupan: recipe('tutupan-lahan', t('ov.kpiSawah'), { measure: 'area_ha', chart: 'table', topN: LAND_TOP }),
     // Kartu berperhitungan khusus: resep terdekat dari atribut layer (angkanya bisa berbeda, lihat catatan di builder).
     // Format dua grafik seperti kartu aslinya: wilayah terbanyak di tahun global (batang) + deret per tahun (garis).
     hero: recipe('penduduk-miskin', t('ov.poor'), { measure: 'sum', sumField: 'jumlah', byField: kec ? 'kalurahan' : 'kecamatan', chart: 'bar', topN: 5, by2Field: 'tahun', chart2: 'line', unit: t('ov.people', { n: '' }).trim(), warn: true }),
     road: recipe('jalan-kabupaten', t('ov.kpiRoad'), { measure: 'sum', sumField: 'panjang_km', byField: 'kondisi', unit: 'km', warn: true }),
     hazard: recipe('potensi-bencana', t('ov.hazard'), { measure: 'area_ha', byField: 'jenis_bahaya', whereField: 'kelas', whereEq: 'Tinggi', chart: 'bar', warn: true }),
     // Treemap seperti kartu Pola Ruang bawaannya.
-    pola: recipe('penggunaan-lahan', t('ov.pola'), { measure: 'area_ha', byField: 'pola_ruang', chart: 'treemap' }),
+    pola: recipe('penggunaan-lahan', t('ov.pola'), { measure: 'area_ha', chart: 'treemap', topN: LAND_TOP }),
   };
   // Judul legenda KPI kustom bisa diganti dari Tampilan kartu; field `{by}` = nama rincian.
-  for (const k of kpis) if (k.byField) slots[`kpi:${k.id}`] = { legend: {
-    def: DICT[lang][k.sort === 'asc' ? 'kpi.bottom' : k.sort === 'label' ? 'kpi.per' : 'kpi.top'],
-    vars: { by: all.find((l) => l.slug === k.layerSlug)?.fields.find((f) => f.key === k.byField)?.label ?? k.byField } } };
+  for (const k of kpis) if (k.byField) {
+    slots[`kpi:${k.id}`] = { legend: {
+      def: DICT[lang][k.sort === 'asc' ? 'kpi.bottom' : k.sort === 'label' ? 'kpi.per' : 'kpi.top'],
+      vars: { by: all.find((l) => l.slug === k.layerSlug)?.fields.find((f) => f.key === k.byField)?.label ?? k.byField } } };
+    // Templat Donut + Tabel / Grafik Penuh: keterangan sama dengan kartu bawaannya, bisa diedit. Nilai field dihitung
+    // di kartu; di dialog cukup nama field-nya.
+    const arr = layout.cards.find((c) => c.key === `kpi:${k.id}`)?.arrange;
+    if (arr === 'donut' || arr === 'panorama') slots[`kpi:${k.id}`]!.sub = {
+      def: DICT[lang][arr === 'donut' ? 'ov.kpiLandSub' : 'ov.polaKpiSub'],
+      vars: { n: t('kpi.var.n'), top: k.topN ?? LAND_TOP, total: t('kpi.var.total'), kelas: t('kpi.var.kelas'), pct: t('kpi.var.pct') } };
+  }
   // Kartu bahaya menghitung barisnya sendiri (jenis terpilih); field contoh = jenis dengan luas terbesar.
   const topHazard = [...(bahayaQ.data ?? [])].sort((a, b) => b.areaHa - a.areaHa)[0];
   slots.hazard = { sub: { def: DICT[lang]['ov.hazardKpiSub'], vars: {
@@ -361,7 +402,9 @@ export default function OverviewPage() {
           </div>
         </div>
       )}
-      <Board editing={editing} cards={layout.cards} onChange={layout.save} tail={<AddKpiTile onPress={() => setKpiDialog({})} />} entries={entries} />
+      {/* Kerangka hanya sampai tata letak & resep KPI tiba (tanpa ini kartu bawaan tampil dulu lalu melompat/diganti KPI
+          kustom); data tiap kartu tampil begitu tiba, tidak menunggu kartu lain. */}
+      {!boardReady ? <Loading /> : <Board editing={editing} cards={layout.cards} onChange={layout.save} tail={<AddKpiTile onPress={() => setKpiDialog({})} />} entries={entries} />}
       {kpiDialog && <KpiDialog kpi={kpiDialog.kpi} template={kpiDialog.template} note={kpiDialog.replaces ? t('kpi.templateNote') : undefined} all={all} layers={layers} kecamatan={kec} tahun={tahun} onClose={() => setKpiDialog(null)}
         span={dialogSpan} arrange={dialogArrange} look={dialogCard} onSaved={saveKpiCard} />}
     </>

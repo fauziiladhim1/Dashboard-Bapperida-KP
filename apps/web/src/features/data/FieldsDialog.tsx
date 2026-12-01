@@ -30,6 +30,7 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
   const qc = useQueryClient();
   const [fields, setFields] = useState<Field[]>(layer.fields);
   const [lines, setLines] = useState<string[]>(layer.style.popupLines ?? []);
+  const [meta, setMeta] = useState({ sumber: layer.sumber ?? '', tanggalData: layer.tanggalData ?? '', skala: layer.skala ?? '', crsAsli: layer.crsAsli ?? '' });
   // Nilai awal field baru (key -> teks), diisikan setelah skema tersimpan.
   const [fills, setFills] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState({ key: '', label: '', type: 'text' as Field['type'], options: [] as string[], fill: '' });
@@ -62,7 +63,7 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
 
   const save = useMutation({
     mutationFn: async () => {
-      await endpoints.updateLayer(layer.id, { fields, style: { ...layer.style, popupLines: lines.map((l) => l.trim()).filter(Boolean) } });
+      await endpoints.updateLayer(layer.id, { fields, style: { ...layer.style, popupLines: lines.map((l) => l.trim()).filter(Boolean) }, ...meta });
       for (const [key, raw] of Object.entries(fills)) {
         const f = fields.find((x) => x.key === key);
         if (!f || f.hidden) continue;
@@ -253,6 +254,22 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
           )}
         </div>
 
+        {/* Metadata layer: tampil di panel layer peta dan di ekspor peta. Kosong = tidak ditampilkan. */}
+        <div className="flex flex-col gap-3 border-t border-separator pt-5">
+          <div>
+            <p className="section-title">{t('meta.title')}</p>
+            <p className="text-xs text-muted">{t('meta.hint')}</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {([['sumber', 'layer.source', 'layer.sourceHint', 200], ['tanggalData', 'meta.date', 'meta.dateHint', 40],
+              ['skala', 'meta.scale', 'meta.scaleHint', 40], ['crsAsli', 'meta.crs', 'meta.crsHint', 60]] as const).map(([k, label, hint, max]) => (
+              <div key={k} className="flex flex-col gap-1.5">
+                <Label htmlFor={`meta-${k}`}>{t(label)}</Label>
+                <Input id={`meta-${k}`} value={meta[k]} maxLength={max} placeholder={t(hint)} onChange={(e) => setMeta((m) => ({ ...m, [k]: e.target.value }))} />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     </AppModal>
   );

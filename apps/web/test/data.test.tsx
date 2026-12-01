@@ -293,8 +293,9 @@ describe('Data: form fitur', () => {
     const lebar = within(dialog).getByLabelText('Lebar');
     await userEvent.clear(lebar);
     await userEvent.type(lebar, '7.5');
-    // Kondisi ruas SK dari tabel survei: tampil terkunci, tidak ikut dikirim.
-    expect(within(dialog).getByLabelText(/Kondisi/)).toBeDisabled();
+    // Kondisi ruas SK: dropdown penyesuaian manual (kondisi_manual), kosong = ikut survei.
+    expect(within(dialog).getByLabelText(/Kondisi/)).not.toBeDisabled();
+    expect(within(dialog).getByText(/Kosongkan agar kembali mengikuti hasil survei/)).toBeInTheDocument();
     fireEvent.change(wkt, { target: { value: 'POINT (110 -7)' } });
     expect(within(dialog).getByText('Tipe geometri tidak sesuai layer (LineString).')).toBeInTheDocument();
     fireEvent.change(wkt, { target: { value: 'LINESTRING (110 -7, 111 -7)' } });
@@ -316,7 +317,7 @@ describe('Data: form fitur', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ya, simpan' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(calls.find((c) => c.method === 'PATCH' && c.url === '/features/1')?.body).toEqual({
-      properties: { nama_ruas: 'Jl. Wates', lebar_m: 7.5 },
+      properties: { nama_ruas: 'Jl. Wates', lebar_m: 7.5, kondisi_manual: null },
       geometry: { type: 'LineString', coordinates: [[110, -7], [111, -7]] },
       tahunData: new Date().getFullYear(),
       updatedAt: '2026-11-02T03:04:05.678Z', // versi yang dibuka: server menolak 409 bila sudah diubah orang lain
@@ -348,8 +349,8 @@ describe('Data: form fitur', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('WKT/GeoJSON tidak valid');
     fireEvent.change(wkt, { target: { value: 'LINESTRING (110 -7, 111 -7)' } });
 
-    // Kondisi ruas SK tidak diisi tangan (dihitung dari tabel survei setelah nama ruasnya cocok).
-    expect(within(dialog).getByLabelText(/Kondisi/)).toBeDisabled();
+    // Kondisi ruas SK bisa disesuaikan tangan; bawaan kosong = ikut survei setelah nama ruasnya cocok.
+    expect(within(dialog).getByLabelText(/Kondisi/)).not.toBeDisabled();
     await userEvent.upload(dialog.querySelector('input[type=file]') as HTMLInputElement, new File(['img'], 'lubang.jpg', { type: 'image/jpeg' }));
     expect(within(dialog).getByText('Diunggah saat fitur disimpan.')).toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('/media'))).toBe(false);
@@ -484,7 +485,7 @@ describe('Data: unggah SHP & layer baru', () => {
     await userEvent.click(screen.getByRole('button', { name: /Unggah Data/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Periksa File' })).toBeDisabled();
-    await userEvent.upload(within(dialog).getByLabelText('File Shapefile atau GeoJSON'), zip);
+    await userEvent.upload(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), zip);
     expect(within(dialog).getByText('jalan.zip')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Ganti Semua' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Periksa File' }));
@@ -517,7 +518,7 @@ describe('Data: unggah SHP & layer baru', () => {
     await open();
     await userEvent.click(screen.getByRole('button', { name: /Unggah Data/ }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.upload(within(dialog).getByLabelText('File Shapefile atau GeoJSON'), zip);
+    await userEvent.upload(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), zip);
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Ganti Semua' }));
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Tambahkan' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Periksa File' }));
@@ -526,10 +527,22 @@ describe('Data: unggah SHP & layer baru', () => {
     expect(within(dialog).queryByTestId('geojson')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: /Simpan 2 fitur/i }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('2 fitur tidak valid');
-    fireEvent.change(within(dialog).getByLabelText('File Shapefile atau GeoJSON'), { target: { files: [] } });
-    expect(within(dialog).getByText('Seret file shapefile (.zip) atau GeoJSON ke sini')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), { target: { files: [] } });
+    expect(within(dialog).getByText('Seret file shapefile (.zip), GeoJSON, atau tabel CSV ke sini')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Batal' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('Kelola Field: metadata layer (sumber, tanggal, skala, CRS) ikut disimpan; kosong = dihapus', async () => {
+    const calls = mockApi({ ...base(), 'GET /layers/2/keys': [], 'PATCH /layers/2': LAYERS[1] });
+    await open();
+    await userEvent.click(screen.getByRole('button', { name: 'Layer' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Kelola Field' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Skala'), '1:25.000');
+    await userEvent.type(within(dialog).getByLabelText('CRS Asli'), 'EPSG:4326');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Simpan' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ sumber: '', tanggalData: '', skala: '1:25.000', crsAsli: 'EPSG:4326' }));
   });
 
   it('layer baru: gagal lalu sukses dan pindah ke layer baru', async () => {

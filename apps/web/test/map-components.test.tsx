@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserLocation } from '@/components/map/UserLocation';
+import { ScaleCoords } from '@/components/map/ScaleCoords';
 import { PrefsProvider } from '@/lib/prefs';
 import { fakeMap, mapState } from './map-mock';
 
@@ -75,5 +76,33 @@ describe('UserLocation', () => {
     mapState.markerHidden = true;
     show(<UserLocation initial={{ longitude: 110, latitude: -7.8, heading: 30 }} />);
     expect(document.querySelector('.gloc')).toBeNull();
+  });
+});
+
+describe('ScaleCoords', () => {
+  it('memasang skala metrik, menampilkan koordinat kursor, dan melepas semuanya saat unmount', async () => {
+    const { unmount } = show(<ScaleCoords />);
+    await vi.waitFor(() => expect(screen.getByTestId('map-scale').querySelector('.maplibregl-ctrl-scale')).not.toBeNull());
+    expect(screen.queryByTestId('map-coords')).toBeNull();
+    act(() => fakeMap.fire('mousemove', { lngLat: { lng: 110.163251, lat: -7.849876 } }));
+    expect(screen.getByTestId('map-coords')).toHaveTextContent('-7,84988, 110,16325');
+    act(() => fakeMap.fire('mouseout'));
+    expect(screen.queryByTestId('map-coords')).toBeNull();
+    unmount();
+  });
+
+  it('unmount sebelum MapLibre termuat: skala tidak dipasang', async () => {
+    const { unmount, container } = show(<ScaleCoords />);
+    unmount();
+    await act(async () => {});
+    expect(container.querySelector('.maplibregl-ctrl-scale')).toBeNull();
+  });
+
+  it('peta belum siap: tanpa skala dan tanpa pendengar kursor', () => {
+    mapState.isLoaded = false;
+    const before = fakeMap.handlers.length;
+    show(<ScaleCoords />);
+    expect(fakeMap.handlers).toHaveLength(before);
+    mapState.isLoaded = true;
   });
 });

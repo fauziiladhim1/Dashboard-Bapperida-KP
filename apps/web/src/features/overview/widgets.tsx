@@ -9,10 +9,10 @@ import type { MapGeoJSONFeature } from 'maplibre-gl';
 import { MapHover, type Hover } from '@/components/map/MapHover';
 import { HoverTip } from '@/components/map/MapOverlays';
 import { Area, Bar, CartesianGrid, Cell, ComposedChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Map, MapControls } from '@/components/ui/map';
+import { loadMapLibre, Map, MapControls } from '@/components/ui/map';
 import { VectorLayers } from '@/components/map/VectorLayers';
 import { AnimatedNumber, EASE } from '@/components/common/motion';
-import { fmt, fmtCompact, fmtDate, pct } from '@/lib/format';
+import { fmt, fmtCompact, pct } from '@/lib/format';
 import { colorOf, KULON_PROGO_CENTER } from '@/lib/layer-style';
 import { usePrefs } from '@/lib/prefs';
 import { useSettings } from '@/lib/settings';
@@ -252,7 +252,8 @@ export function Breakdown({ items, total, format = fmt, highlight }: { items: { 
   );
 }
 
-type Part = { key: string; label: string; value: number; color: string };
+/** Satu kategori rincian (kelas/nilai field): `key` '' = atribut kosong ("Tanpa Kelas"). */
+export type Part = { key: string; label: string; value: number; color: string };
 
 /**
  * Donut porsi kecil + legenda (maks. 5 irisan; sisanya digabung "Lainnya"). Untuk komposisi satu keseluruhan
@@ -321,51 +322,48 @@ export const pickChart = (keys: (string | null)[], additive = true): Exclude<Cha
 /** Porsi untuk legenda: kelas kecil tetap terbaca (< 1%), bukan 0%. */
 export const pctLabel = (v: number, total: number) => (v > 0 && pct(v, total) === 0 ? '<1%' : `${pct(v, total)}%`);
 
-type LandGroup = { key: string; label: string; value: number; color: string; members: { label: string; value: number }[] };
+/** Kelas yang tampil di kartu Tutupan lahan & Pola ruang; sisanya digabung "Lainnya". */
+export const LAND_TOP = 5;
 
 /**
- * Tutupan lahan per kelompok (`style.groups` layer: Pertanian, Vegetasi, Permukiman, ...): donut di kiri (luas total
- * di tengahnya, tanpa judul di atas), tabel berperingkat di kanan (kelompok, luas, porsi, 3 kelas penyusun terluas). Warna kelompok = warna kelas
- * terluasnya, jadi sama dengan peta. Kelas di luar kelompok = "Lainnya"; kelas kosong di data = "Tanpa kelas".
- * Diarahkan (busur atau baris): kelompok itu disorot, yang lain diredupkan, porsinya tampil di tengah donut.
+ * Donut + tabel kelas terbesar: dipakai kartu Tutupan Lahan bawaan DAN templat "Donut + Tabel" KPI kustom, jadi isi
+ * keduanya selalu sama. Donut di kiri (total di tengah), tabel di kanan: `top` kategori terbesar, "Lainnya (n)"
+ * (rinciannya di `title`), "Tanpa Kelas" (atribut kosong), lalu Total. Diarahkan: baris/busur disorot.
  */
-export function LandCover({ rows, layer, total }: { rows: StatRow[]; layer?: Layer; total: number }) {
+export function LandCover({ parts, total, format = haLabel, head, center, sub, top = LAND_TOP }: { parts: Part[]; total: number;
+  format?: (n: number) => string;
+  /** Judul kolom kategori (label field rincian). */
+  head: string;
+  /** Teks kecil di bawah total di tengah donut (bawaan "Luas total"). */
+  center?: string;
+  /** Keterangan di bawah tabel (template kartu, bisa diedit dari "Edit ringkasan"). */
+  sub?: string; top?: number }) {
   const { t } = usePrefs();
   const [hot, setHot] = useState<string | null>(null);
-  const style = layer?.style ?? { color: '#9CA3AF' };
-  const groups = useMemo(() => {
-    const of = new globalThis.Map<string, string>();
-    for (const [g, ks] of Object.entries(style.groups ?? {})) for (const k of ks) of.set(k, g);
-    const acc = new globalThis.Map<string, LandGroup & { top: number }>();
-    for (const r of rows) {
-      if (r.areaHa <= 0) continue;
-      const g = r.key ? (of.get(r.key) ?? t('ov.other')) : t('ov.noClass');
-      const e = acc.get(g) ?? { key: g, label: g, value: 0, color: '#A9AFA9', members: [], top: 0 };
-      e.value += r.areaHa;
-      if (r.key) {
-        e.members.push({ label: style.labels?.[r.key] ?? r.key, value: r.areaHa });
-        if (r.areaHa > e.top) { e.top = r.areaHa; e.color = colorOf(style, r.key); }
-      }
-      acc.set(g, e);
-    }
-    // Kelompok nyata diurut luas; "Lainnya" & "Tanpa Kelas" (sisa) selalu di bawah, tidak menyela peringkat.
-    const rest = (g: LandGroup) => (g.key === t('ov.noClass') ? 2 : g.key === t('ov.other') ? 1 : 0);
-    return [...acc.values()].sort((a, b) => rest(a) - rest(b) || b.value - a.value).map((g) => ({ ...g, members: g.members.sort((a, b) => b.value - a.value) }));
-  }, [rows, style, t]);
-  if (!groups.length || total <= 0) return null;
+  const items = useMemo(() => {
+    const named = parts.filter((p) => p.key && p.value > 0).sort((a, b) => b.value - a.value);
+    const rest = named.slice(top);
+    const blank = parts.filter((p) => !p.key).reduce((n, p) => n + p.value, 0);
+    const restV = rest.reduce((n, p) => n + p.value, 0);
+    return [
+      ...named.slice(0, top).map((p) => ({ ...p, title: '' })),
+      ...(rest.length ? [{ key: '__rest', label: `${t('ov.other')} (${rest.length})`, value: restV, color: '#A9AFA9',
+        title: rest.map((p) => `${p.label} ${pctLabel(p.value, total)}`).join(', ') }] : []),
+      ...(blank > 0 ? [{ key: '__none', label: t('ov.noClass'), value: blank, color: '#D6D3D1', title: '' }] : []),
+    ];
+  }, [parts, total, top, t]);
+  if (!items.length || total <= 0) return null;
   const dim = (k: string) => hot !== null && hot !== k && 'opacity-35';
-  const cur = groups.find((g) => g.key === hot);
-  const kelas = rows.filter((r) => r.key && r.areaHa > 0).length;
+  const cur = items.find((g) => g.key === hot);
   let start = 0;
   return (
-    // Tanpa judul/angka di atas donut: total tampil di tengah donut. flex-1 + items-center: kartu setinggi KPI sebaris
-    // (tinggi minimum dari OverviewPage), donut & tabel di tengah ruang itu.
+    // flex-1 + items-center: kartu setinggi KPI sebaris (tinggi minimum dari OverviewPage), donut & tabel di tengahnya.
     <div className="flex flex-1 flex-col items-center gap-6 @2xl:flex-row @2xl:gap-10" onMouseLeave={() => setHot(null)}>
-      {/* Donut kelompok (r = 100/2π: panjang busur = persen). Tengah: luas total, atau porsi + nama kelompok yang diarahkan. */}
+      {/* Donut (r = 100/2π: panjang busur = persen). Tengah: luas total, atau porsi + nama kelas yang diarahkan. */}
       <div className="relative size-56 shrink-0">
         {/* viewBox diberi tepi 1 unit: busur diarahkan (stroke 5) menjangkau r 18,4, lewat kotak 36 dan terpotong. */}
         <svg viewBox="-1 -1 38 38" className="size-full -rotate-90" aria-hidden>
-          {groups.map((g, n) => {
+          {items.map((g, n) => {
             const len = (g.value / total) * 100;
             const seg = (
               <m.circle key={g.key} cx="18" cy="18" r="15.915" fill="none" stroke={g.color} strokeWidth={hot === g.key ? 4.5 : 3.5}
@@ -379,51 +377,42 @@ export function LandCover({ rows, layer, total }: { rows: StatRow[]; layer?: Lay
         </svg>
         <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-10 text-center">
           <span className="font-heading text-[28px] leading-none font-medium tracking-[-0.03em] text-heading tabular-nums">
-            {cur ? pctLabel(cur.value, total) : haLabel(Math.round(total))}
+            {cur ? pctLabel(cur.value, total) : format(Math.round(total))}
           </span>
           <span className="mt-2 text-xs leading-tight text-muted">
-            {cur ? `${cur.label}, ${haLabel(Math.round(cur.value))}` : t('ov.landTotal')}
+            {cur ? `${cur.label}, ${format(Math.round(cur.value))}` : (center ?? t('ov.landTotal'))}
           </span>
         </span>
       </div>
-      {/* Legenda = tabel berperingkat (kelompok, luas, porsi, kelas penyusun): 6 baris terbaca sekilas, angka rata kanan
-          sehingga mudah dibandingkan. Kartu sempit: kolom kelas penyusun disembunyikan. */}
+      {/* Tabel berperingkat: angka rata kanan agar mudah dibandingkan; judul kolom pertama = label field kelas. */}
       <table className="w-full min-w-0 flex-1 table-fixed border-collapse text-xs">
+        {sub && <caption className="caption-bottom pt-3 text-left text-muted">{sub}</caption>}
         <thead>
           <tr className="text-left text-muted">
-            <th scope="col" className="pb-2 font-medium @3xl:w-44">{t('ov.lcGroup')}</th>
+            <th scope="col" className="pb-2 font-medium">{head}</th>
             <th scope="col" className="w-24 pb-2 text-right font-medium">{t('ov.lcArea')}</th>
             <th scope="col" className="w-14 pb-2 text-right font-medium">{t('ov.lcShare')}</th>
-            <th scope="col" className="hidden pb-2 pl-6 font-medium @3xl:table-cell">{t('ov.lcClasses')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-separator border-t border-separator">
-          {groups.map((g) => (
-            <tr key={g.key} className={cn('cursor-default transition', dim(g.key), hot === g.key && 'bg-accent/5')} onMouseEnter={() => setHot(g.key)}>
+          {items.map((g) => (
+            <tr key={g.key} className={cn('cursor-default transition', dim(g.key), hot === g.key && 'bg-accent/5')} onMouseEnter={() => setHot(g.key)} title={g.title || undefined}>
               <th scope="row" className="py-2 pr-2 text-left font-normal">
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden className={DOT} style={{ backgroundColor: g.color }} />
-                  <span className="truncate text-heading" title={g.label}>{g.label}</span>
+                  <span className="truncate text-heading">{g.label}</span>
                 </span>
               </th>
-              <td className="py-2 text-right text-heading tabular-nums">{haLabel(Math.round(g.value))}</td>
+              <td className="py-2 text-right text-heading tabular-nums">{format(Math.round(g.value))}</td>
               <td className="py-2 text-right text-muted tabular-nums">{pctLabel(g.value, total)}</td>
-              <td className="hidden truncate py-2 pl-6 text-muted @3xl:table-cell" title={g.members.map((x) => x.label).join(', ')}>
-                {g.members.length ? <>
-                  {g.members.slice(0, 3).map((x) => `${x.label} ${pctLabel(x.value, total)}`).join(', ')}
-                  {g.members.length > 3 && `, ${t('ov.moreClasses', { n: g.members.length - 3 })}`}
-                </> : '—'}
-              </td>
             </tr>
           ))}
         </tbody>
-        {/* Baris total: luas & porsi semua kelompok (100%), sumber angka di tengah donut. */}
         <tfoot className="border-t border-separator">
           <tr>
             <th scope="row" className="pt-2 pr-2 text-left font-medium text-heading">{t('ov.lcTotal')}</th>
-            <td className="pt-2 text-right font-medium text-heading tabular-nums">{haLabel(Math.round(total))}</td>
+            <td className="pt-2 text-right font-medium text-heading tabular-nums">{format(Math.round(total))}</td>
             <td className="pt-2 text-right text-muted tabular-nums">100%</td>
-            <td className="hidden pt-2 pl-6 text-muted @3xl:table-cell">{t('ov.kpiLandSub', { n: fmt(kelas), g: fmt(groups.filter((g) => g.members.length).length) })}</td>
           </tr>
         </tfoot>
       </table>
@@ -671,10 +660,15 @@ function AreaBars({ data, keys, years, odd, unitOf }: {
  * satu satuan, jadi cukup satu sumbu kiri. Semua seri topik selalu tampil; legenda statis menyebut serinya.
  * Rentang diatur YearRange lokal di panel, bukan tahun global.
  */
-export function TimeSeries({ points, loading, retry }: { points: TimePoint[]; loading?: boolean; retry?: () => void }) {
+export function TimeSeries({ points, loading, retry, onTopic }: { points: TimePoint[]; loading?: boolean; retry?: () => void;
+  /** Mode edit: pilihan dropdown disimpan sebagai topik bawaan (`topic` kartu di tata letak, dibaca lewat useCardStyle). */
+  onTopic?: (topic: string) => void }) {
   const { t } = usePrefs();
   // null = topik default: yang tahun berdatanya terbanyak (bukan selalu kemiskinan).
   const [topic, setTopic] = useState<Topic | null>(null);
+  // Templat dari "Edit ringkasan": topik bawaan (`saved`) dan penempatan (auto = angka + grafik; stack = grafik saja;
+  // panorama = grafik lebih tinggi). Dari context kartu, jadi pratinjau dialog edit ikut pilihan draf.
+  const { topic: saved, arrange = 'auto' } = useCardStyle();
   const [hot, setHot] = useState<string | null>(null);
   // 0 pada tahun tanpa survei = tidak ada data, bukan nol: jadikan null agar garis tidak jatuh palsu ke 0.
   // Sebaran kemiskinan: 0 kalurahan itu nilai sah, jadi hanya tahun tanpa data kemiskinan yang null.
@@ -721,7 +715,7 @@ export function TimeSeries({ points, loading, retry }: { points: TimePoint[]; lo
       series: layerKeys.map((k, i) => ({ key: `layers.${k}`, label: k, color: LAYER_COLORS[i % LAYER_COLORS.length]! })) }] : []),
   ];
   const yearsOf = (x: T) => all.filter((p) => x.series.some((s) => val(p, s.key) != null)).length;
-  const cur = topics.find((x) => x.id === topic) ?? topics.reduce((a, b) => (yearsOf(b) > yearsOf(a) ? b : a));
+  const cur = topics.find((x) => x.id === topic) ?? topics.find((x) => x.id === saved) ?? topics.reduce((a, b) => (yearsOf(b) > yearsOf(a) ? b : a));
   const series: Series[] = cur.series.map((s, i) => ({ ...s, unit: cur.unit, chart: cur.chart, shape: SHAPES[i % SHAPES.length]!,
     dash: cur.chart === 'area' ? DASHES[i % DASHES.length] : undefined }));
   const unitOf = (u: Unit, v: number) => ({
@@ -776,7 +770,7 @@ export function TimeSeries({ points, loading, retry }: { points: TimePoint[]; lo
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <Select aria-label={t('ov.analysis')} selectedKey={cur.id} onSelectionChange={(k) => k !== null && setTopic(k as Topic)} className="w-full sm:w-auto">
+        <Select aria-label={t('ov.analysis')} selectedKey={cur.id} onSelectionChange={(k) => { if (k === null) return; setTopic(k as Topic); onTopic?.(String(k)); }} className="w-full sm:w-auto">
           <Select.Trigger className="min-h-10 gap-2 whitespace-nowrap bg-surface text-sm text-heading">
             <span className="shrink-0 text-muted">{t('ov.analysis')}</span>
             <Select.Value className="min-w-0 truncate font-medium" />
@@ -811,7 +805,7 @@ export function TimeSeries({ points, loading, retry }: { points: TimePoint[]; lo
         <AreaBars data={data} keys={series.map((s) => s.key)} years={yearSeries} odd={odd[series[0]!.key]!} unitOf={unitOf} />
       ) : (
         <div className="flex flex-col gap-4">
-          {flow && from && to ? (
+          {arrange === 'stack' ? null : flow && from && to ? (
             <div aria-live="polite"><KpiFigure value={total} format={(n) => unitOf(cur.unit, n)}
               sub={t('ov.totalSub', { seri: hot ? lead.label : cur.label, dari: from.tahun, sampai: to.tahun })} /></div>
           ) : diff !== null && (
@@ -822,7 +816,7 @@ export function TimeSeries({ points, loading, retry }: { points: TimePoint[]; lo
           <div>
           {/* Satuan sumbu kiri; legenda seri ada di baris pemilih topik. */}
           <p className="mb-1 text-xs text-muted">{unitShort[cur.unit]}</p>
-          <div className="h-56 lg:h-64">
+          <div className={arrange === 'panorama' ? 'h-72 lg:h-96' : 'h-56 lg:h-64'}>
             {/* Topik selalu punya minimal satu seri (kemiskinan selalu ada). */}
             <ResponsiveContainer initialDimension={{ width: 1, height: 1 }}>
                 <ComposedChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }} onMouseLeave={() => setHot(null)} barGap={2} barCategoryGap="20%">
@@ -923,7 +917,9 @@ export function RankBars({ items, format, highlight, detail, className, onSelect
  * Potensi bencana InaRISK: jumlah kalurahan berkelas bahaya Tinggi per jenis bahaya (multi-bahaya dikeluarkan karena
  * gabungan jenis lain). Angka utama = jenis dengan kalurahan bahaya tinggi terbanyak.
  */
-export function HazardCard({ rows, totalHa, layer, loading, retry }: { rows: StatRow[]; totalHa: number; layer?: Layer; loading?: boolean; retry?: () => void }) {
+export function HazardCard({ rows, totalHa, loading, retry, foot }: { rows: StatRow[]; totalHa: number; loading?: boolean; retry?: () => void;
+  /** Keterangan bawah bawaan (petunjuk + sumber + tanggal ambil), disusun OverviewPage agar sama dengan isian dialog edit. */
+  foot?: string }) {
   const { t } = usePrefs();
   const style = useCardStyle();
   // Zona InaRISK (raster -> poligon per kelas): ukuran yang jujur = LUAS zona kelas Tinggi, bukan jumlah kalurahan
@@ -943,9 +939,7 @@ export function HazardCard({ rows, totalHa, layer, loading, retry }: { rows: Sta
     // Catatan kaki (petunjuk klik + sumber) di dasar kartu, sama dengan kartu Kondisi jalan; header tanpa subjudul.
     // Angka dari zona hasil db:inarisk (salinan, bukan live): tanggal ambil ditampilkan agar umurnya jelas.
     <Panel icon={TriangleExclamation} title={t('ov.hazard')} className="h-full"
-      foot={top && !retry && !loading && layer?.sumber && (
-        <>{t('ov.hazardNote')} <span title={layer.sumber}>{t('map.source')} {layer.sumber}, {t('ov.takenOn', { date: fmtDate(layer.updatedAt) })}.</span></>
-      )}
+      foot={top && !retry && !loading && foot}
       to={`/peta?layer=potensi-bencana${sel ? `&bahaya=${encodeURIComponent(sel)}` : ''}`}>
       {retry ? <Empty retry={retry} /> : loading ? <span aria-busy className="skeleton block h-40 rounded-xl" /> : !top || !cur ? <Empty /> : (
         <>
@@ -1028,68 +1022,84 @@ function useNarrow() {
 const TM_H = 30;
 
 /**
- * Rencana pola ruang: luas tiap kelas pola ruang sebagai treemap (7 kelas terluas, sisanya "Lainnya"). Warna = legenda
- * layer Rencana Pola Ruang. Kotak kecil menyembunyikan teks secara visual (tetap terbaca pembaca layar; `title` = rincian).
+ * Treemap porsi + angka utama: dipakai kartu Rencana Pola Ruang bawaan DAN templat "Grafik Penuh" KPI kustom, jadi
+ * isinya selalu sama: `top` kategori terbesar + "Lainnya (n)", total di angka utama, arahkan/fokus kotak = angka ikut
+ * kategori itu. Kotak kecil menyembunyikan teks secara visual (tetap terbaca pembaca layar; `title` = rincian).
  */
-export function PolaRuang({ rows, layer, loading, retry }: { rows: StatRow[]; layer?: Layer; loading?: boolean; retry?: () => void }) {
+export function PolaTreemap({ parts, total, label, sub, format = haLabel, short = (n) => `${fmtCompact(n)} ha`, top = LAND_TOP }: {
+  parts: Part[]; total: number;
+  /** Nama daftar (aksesibilitas), mis. judul kartu. */
+  label: string;
+  /** Keterangan angka utama (template kartu, bisa diedit); saat kotak diarahkan diganti rincian kategori itu. */
+  sub?: string; format?: (n: number) => string;
+  /** Angka ringkas di dalam kotak. */
+  short?: (n: number) => string; top?: number }) {
   const { t } = usePrefs();
-  const total = sum(rows, 'areaHa');
-  const sorted = rows.filter((r) => r.key && r.areaHa > 0).sort((a, b) => b.areaHa - a.areaHa);
-  // Layar sempit (< 640px): wadah hampir persegi dan cukup 5 kelas terluas, agar kotak cukup lebar untuk namanya.
+  const sorted = parts.filter((p) => p.key && p.value > 0).sort((a, b) => b.value - a.value);
+  // Layar sempit (< 640px): wadah hampir persegi agar kotak cukup lebar untuk namanya.
   const narrow = useNarrow();
-  const keep = narrow ? 5 : 7;
-  const restHa = sum(sorted.slice(keep), 'areaHa');
+  const rest = sorted.slice(top);
+  const restV = rest.reduce((n, p) => n + p.value, 0);
   const items = [
-    ...sorted.slice(0, keep).map((r) => ({ key: r.key!, label: r.key!, v: r.areaHa, color: colorOf(layer?.style ?? { color: '#9CA3AF' }, r.key) })),
-    ...(restHa > 0 ? [{ key: '_lain', label: t('ov.other'), v: restHa, color: 'var(--surface-tertiary)' }] : []),
+    ...sorted.slice(0, top).map((p) => ({ key: p.key, label: p.label, v: p.value, color: p.color })),
+    ...(restV > 0 ? [{ key: '_lain', label: `${t('ov.other')} (${rest.length})`, v: restV, color: 'var(--surface-tertiary)' }] : []),
   ];
   const h = narrow ? 90 : TM_H;
   const tiles = squarify(items, 100, h);
-  // Angka utama = total luas rencana; arahkan/fokus kotak = angka utama ikut kelas itu (luas + porsi).
   const [hot, setHot] = useState<string | null>(null);
   const cur = items.find((i) => i.key === hot);
+  if (!items.length) return <Empty />;
   // Legenda selalu di dalam kotak warnanya (tidak ada daftar terpisah di luar treemap): nama dipotong bila sempit,
-  // angka ha hanya bila kotak cukup lega; nama lengkap tetap di `title` dan terbaca pembaca layar.
+  // angka hanya bila kotak cukup lega; nama lengkap tetap di `title` dan terbaca pembaca layar.
+  return (
+    <>
+      <div aria-live="polite"><KpiFigure value={cur?.v ?? total} format={format}
+        sub={cur ? t('ov.polaKpiClass', { kelas: cur.label, pct: pct(cur.v, total) }) : sub} /></div>
+      <ul aria-label={label} className="relative -m-[3px] [&:has(>li:hover)>li:not(:hover)]:opacity-60" style={{ aspectRatio: `100 / ${h}` }} onMouseLeave={() => setHot(null)}>
+        {tiles.map((r, i) => {
+          const share = pct(r.v, total);
+          const figure = r.w > 14 && r.h > h * 0.4;
+          return (
+            <m.li key={r.key} className="absolute p-[3px] transition-opacity" title={`${r.label}: ${format(r.v)} (${share}%)`}
+              tabIndex={0} onMouseEnter={() => setHot(r.key)} onFocus={() => setHot(r.key)} onBlur={() => setHot(null)}
+              style={{ left: `${r.x}%`, top: `${(r.y / h) * 100}%`, width: `${r.w}%`, height: `${(r.h / h) * 100}%` }}
+              initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.6, ease: EASE, delay: 0.1 + i * 0.05 }}>
+              <div className="flex size-full min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-xl p-2 transition-[filter] hover:brightness-105"
+                style={{ backgroundColor: r.color, color: ink(r.color) }}>
+                <span className={cn('line-clamp-2 text-xs leading-tight font-medium break-words', (r.w < (narrow ? 20 : 10) || r.h < h * 0.3) && 'sr-only')}>{r.label}</span>
+                <span className="flex min-w-0 items-end justify-between gap-1.5">
+                  <span className={cn('truncate text-base leading-none font-medium tracking-[-0.03em] tabular-nums', !figure && 'sr-only')}>{short(r.v)}</span>
+                  <span className="shrink-0 rounded-md bg-black/70 px-1.5 py-0.5 text-xs leading-none font-medium text-white tabular-nums">{share}%</span>
+                </span>
+              </div>
+            </m.li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** Kartu Rencana Pola Ruang bawaan: treemap luas per kelas pola ruang (warna = legenda layer). */
+export function PolaRuang({ parts, loading, retry, sub }: { parts: Part[]; loading?: boolean; retry?: () => void;
+  /** Keterangan angka utama (template kartu, bisa diedit). */
+  sub?: string }) {
+  const { t } = usePrefs();
   return (
     <Panel icon={LayoutCellsLarge} title={t('ov.pola')} className="h-full" to="/peta?layer=penggunaan-lahan">
-      {retry ? <Empty retry={retry} /> : loading ? <span aria-busy className="skeleton block aspect-[100/30] rounded-xl" /> : !items.length ? <Empty /> : (
-        <>
-        <div aria-live="polite"><KpiFigure value={cur?.v ?? total} format={haLabel}
-          sub={cur ? t('ov.polaKpiClass', { kelas: cur.label, pct: pct(cur.v, total) }) : t('ov.polaKpiSub', { kelas: items[0]!.label, pct: pct(items[0]!.v, total) })} /></div>
-        <ul aria-label={t('ov.pola')} className="relative -m-[3px] [&:has(>li:hover)>li:not(:hover)]:opacity-60" style={{ aspectRatio: `100 / ${h}` }} onMouseLeave={() => setHot(null)}>
-          {tiles.map((r, i) => {
-            const share = pct(r.v, total);
-            const figure = r.w > 14 && r.h > h * 0.4;
-            return (
-              <m.li key={r.key} className="absolute p-[3px] transition-opacity" title={`${r.label}: ${haLabel(r.v)} (${share}%)`}
-                tabIndex={0} onMouseEnter={() => setHot(r.key)} onFocus={() => setHot(r.key)} onBlur={() => setHot(null)}
-                style={{ left: `${r.x}%`, top: `${(r.y / h) * 100}%`, width: `${r.w}%`, height: `${(r.h / h) * 100}%` }}
-                initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.6, ease: EASE, delay: 0.1 + i * 0.05 }}>
-                <div className="flex size-full min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-xl p-2 transition-[filter] hover:brightness-105"
-                  style={{ backgroundColor: r.color, color: ink(r.color) }}>
-                  <span className={cn('line-clamp-2 text-xs leading-tight font-medium break-words', (r.w < (narrow ? 20 : 10) || r.h < h * 0.3) && 'sr-only')}>{r.label}</span>
-                  <span className="flex min-w-0 items-end justify-between gap-1.5">
-                    <span className={cn('truncate text-base leading-none font-medium tracking-[-0.03em] tabular-nums', !figure && 'sr-only')}>{fmtCompact(r.v)} ha</span>
-                    <span className="shrink-0 rounded-md bg-black/70 px-1.5 py-0.5 text-xs leading-none font-medium text-white tabular-nums">{share}%</span>
-                  </span>
-                </div>
-              </m.li>
-            );
-          })}
-        </ul>
-        </>
-      )}
+      {retry ? <Empty retry={retry} /> : loading ? <span aria-busy className="skeleton block aspect-[100/30] rounded-xl" />
+        : <PolaTreemap parts={parts} total={parts.reduce((n, p) => n + p.value, 0)} label={t('ov.pola')} sub={sub} />}
     </Panel>
   );
 }
 
 /** Rincian kartu KPI Kondisi jalan: komposisi ruas SK per kelas + filter peta mini (klik kelas). */
-export function RoadOverview({ network = [], layer, unmatched = 0, hiddenKelas = [], onHiddenKelas }: {
+export function RoadOverview({ network = [], layer, hiddenKelas = [], onHiddenKelas, foot }: {
   network?: StatRow[];
+  /** Keterangan bawah bawaan (catatan kelas + ruas tak cocok), disusun OverviewPage. */
+  foot?: string;
   /** Layer Ruas Jalan Kabupaten: warna kelas diambil dari style-nya agar kartu, legenda, dan peta sama. */
   layer?: Layer;
-  /** Jumlah baris survei yang namanya tidak cocok dengan ruas SK (tidak tergambar di peta). */
-  unmatched?: number;
   /** Kelas (`kondisi`) yang dimatikan; state dipegang halaman agar peta mini ikut tersaring. */
   hiddenKelas?: string[]; onHiddenKelas?: (kelas: string[]) => void;
 }) {
@@ -1100,9 +1110,11 @@ export function RoadOverview({ network = [], layer, unmatched = 0, hiddenKelas =
   const colorFor = (kelas: string, fallback: string) => (layer ? colorOf(layer.style, kelas) : fallback);
   // Urutan skala Baik → Rusak Berat (sama dengan legenda Peta), lalu Belum Disurvei. Porsi = dari seluruh ruas SK,
   // jadi lima baris berjumlah 100% dan ruas yang belum disurvei ikut terlihat porsinya.
+  // "Belum Disurvei" hanya tampil bila memang ada ruasnya di tahun terpilih (mis. tahun lama, atau ruas SK baru yang
+  // belum masuk survei); saat semua ruas sudah tersurvei barisnya disembunyikan, bukan "0 ruas".
   const classes = ROAD_PARTS.map((p) => ({
     key: p.key as string, kelas: p.kelas as string, label: t(`road.${p.key}`), color: colorFor(p.kelas, p.color), n: sum(network, 'count', p.kelas),
-  }));
+  })).filter((c) => c.kelas !== UNSURVEYED.kelas || c.n > 0);
   const netN = sum(network, 'count');
   const shownN = classes.filter((c) => !hidden.has(c.kelas)).reduce((s, c) => s + c.n, 0);
   const fade = (k: string) => (hover && hover !== k ? 0.3 : 1);
@@ -1130,32 +1142,32 @@ export function RoadOverview({ network = [], layer, unmatched = 0, hiddenKelas =
           </li>
         ))}
       </ul>
-      <CardFoot>{t('ov.roadClassNote')}{unmatched > 0 && <> {t('ov.roadUnmatched', { n: fmt(unmatched) })}</>}</CardFoot>
+      <CardFoot>{foot}</CardFoot>
     </div>
   );
 }
 
 /**
- * `true` sejak elemen berada dalam 300px dari viewport (sekali saja, lalu observer dilepas). `enabled` false = belum
- * diamati (mis. kartu di atasnya masih skeleton pendek, posisi elemen belum final).
+ * `true` sejak elemen berada dalam 300px dari viewport, atau sejak browser senggang setelah `enabled` (sekali saja, lalu
+ * observer dilepas). Observer selalu aktif: kartu yang sudah terlihat tidak menunggu kartu lain selesai memuat.
+ * `enabled` false = pemasangan otomatis saat senggang ditunda (mis. kartu di atasnya masih memuat, main thread sibuk).
  * Tanpa IntersectionObserver (browser lama) langsung `true`: konten tetap tampil, hanya tidak ditunda.
  */
 export function useNearViewport(enabled = true) {
   const [el, setEl] = useState<Element | null>(null);
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {
-    if (near || !el || !enabled) return;
+    if (near || !el) return;
     const io = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) { setNear(true); io.disconnect(); }
     }, { rootMargin: '300px' });
     io.observe(el);
-    // Inisialisasi WebGL MapLibre ±50-100 ms; bila menunggu observer, jeda itu jatuh tepat saat pengguna menggulir
-    // (gulir pertama patah). Saat browser senggang (≥2 s setelah tampil) langsung pasang, jadi peta sudah siap.
+    if (!enabled) return () => io.disconnect();
+    // Inisialisasi WebGL MapLibre ±50-100 ms: dipasang saat browser senggang, jadi peta sudah siap sebelum digulir.
     const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1));
     const cancelIdle = window.cancelIdleCallback ?? window.clearTimeout;
-    let idleId = 0;
-    const timer = window.setTimeout(() => { idleId = idle(() => { setNear(true); io.disconnect(); }); }, 2000);
-    return () => { io.disconnect(); window.clearTimeout(timer); cancelIdle(idleId); };
+    const idleId = idle(() => { setNear(true); io.disconnect(); });
+    return () => { io.disconnect(); cancelIdle(idleId); };
   }, [el, near, enabled]);
   return [setEl, near] as const;
 }
@@ -1172,6 +1184,11 @@ export function MiniMap({ layers, kecamatan, gaps = [], tahun, hidden = NO_HIDDE
   const [hover, setHover] = useState<Hover | null>(null);
   const navigate = useNavigate();
   const [sentinel, near] = useNearViewport(!defer);
+  // Modul MapLibre (±290 KB + worker) diunduh saat senggang pertama, lepas dari data kartu: saat peta dipasang tinggal init.
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1));
+    idle(() => void loadMapLibre());
+  }, []);
   const style = useCardStyle();
   // Klik fitur di peta mini → buka di halaman Peta dengan popup fitur tersebut.
   const open = useCallback((f: MapGeoJSONFeature, l: Layer, p: { lng: number; lat: number }) => {

@@ -76,7 +76,7 @@ describe('interaksi lain', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /Unggah Data/ }));
     const dialog = await screen.findByRole('dialog');
-    const zone = within(dialog).getByText('Seret file shapefile (.zip) atau GeoJSON ke sini').closest('label')!;
+    const zone = within(dialog).getByText('Seret file shapefile (.zip), GeoJSON, atau tabel CSV ke sini').closest('label')!;
     fireEvent.dragOver(zone);
     expect(within(dialog).getByText('Lepaskan File di Sini')).toBeInTheDocument();
     fireEvent.dragLeave(zone);

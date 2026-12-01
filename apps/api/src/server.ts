@@ -3,6 +3,7 @@ import { parseEnv } from './config/env.js';
 import { createDb } from './db/client.js';
 import { autoUpdate } from './db/inarisk.js';
 import { syncAdminPassword } from './db/seed.js';
+import { exposureRows } from './modules/stats.js';
 
 const env = parseEnv(process.env);
 const sql = createDb(env.DATABASE_URL);
@@ -12,6 +13,8 @@ if (env.SEED_ADMIN_EMAIL && env.SEED_ADMIN_PASSWORD) {
   if (result === 'updated') console.log(`Password ${env.SEED_ADMIN_EMAIL} disamakan dengan SEED_ADMIN_PASSWORD`);
 }
 const server = createApp({ sql, env }).listen(env.PORT, () => console.log(`API berjalan di http://localhost:${env.PORT}`));
+// Keterpaparan bencana ±4 dtk tanpa cache: dihitung sekali di latar saat start, kartu Ringkasan pertama langsung dari cache.
+void exposureRows(sql).catch((e: Error) => console.warn(`Pemanasan cache keterpaparan gagal: ${e.message}`));
 
 // Data potensi bencana: cek 1 menit setelah start lalu tiap 24 jam; unduhan InaRISK hanya bila salinan > 30 hari.
 // ponytail: timer dalam proses, cukup untuk satu instance API. Bila API diskalakan >1 replika, pindahkan ke cron host.

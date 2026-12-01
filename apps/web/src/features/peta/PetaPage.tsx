@@ -10,8 +10,9 @@ import { VectorLayers } from '@/components/map/VectorLayers';
 import { MapHover, type Hover } from '@/components/map/MapHover';
 import { UserLocation, type Fix } from '@/components/map/UserLocation';
 import { Buildings3D } from '@/components/map/Buildings3D';
+import { ScaleCoords } from '@/components/map/ScaleCoords';
 import { HazardRaster, identify, kelasOf, type Boundary } from '@/components/map/HazardRaster';
-import { featureLabel, HoverTip, labelKey, LegendSymbol, POPUP, PopupCard, rowClass } from '@/components/map/MapOverlays';
+import { featureLabel, gmapsUrl, HoverTip, labelKey, LegendSymbol, POPUP, PopupCard, rowClass, searchByName } from '@/components/map/MapOverlays';
 import { Collapse, EASE, Toggle } from '@/components/common/motion';
 import { KecamatanSelect } from '@/components/common/KecamatanSelect';
 import { Tip } from '@/components/common/Tip';
@@ -243,6 +244,7 @@ export default function PetaPage() {
       <Map center={KULON_PROGO_CENTER} zoom={10.2} attributionControl={{ compact: true }}>
         <Buildings3D />
         <MapControls position="bottom-right" showZoom showCompass showLocate showFullscreen onLocate={setMe} />
+        <ScaleCoords />
         {me && <UserLocation initial={me} />}
         <VectorLayers layers={visible} kecamatan={kecamatan} tahun={tahun} onFeatureClick={onFeatureClick} selected={selected && { slug: selected.layer.slug, id: selected.id }} />
         {/* Saat menggambar, kursor silang & klik milik DrawTool (bukan sorotan/tooltip objek di bawahnya). */}
@@ -599,6 +601,8 @@ export function FeaturePopup({ selected, tahun, onClose }: { selected: Selected;
   const showClass = !!cls && classKey !== labelKey(props, layer);
   const rows: Row[] = data ? [
     ...(showClass ? [[classKey!, label(classKey!), classLabel(layer.style, cls!)] as Row] : []),
+    // Arti kelas (mis. KPPD/KSPD menurut RIPPARDA) langsung di bawah kelasnya.
+    ...(cls && layer.style.classInfo?.[cls] ? [['_info', t('map.classInfo'), <span className="font-normal text-muted">{layer.style.classInfo[cls]}</span>] as Row] : []),
     // Urgensi turunan dari kelas yang sama: hanya tampil bila baris kelas tidak ada.
     ...(urgency && !showClass ? [['_urgensi', t('urg.label'), <span className={URG_TONE[urgency]}>{t(`urg.${urgency}`)}</span>] as Row] : []),
     ...(areaHa != null ? [['_luas', t('map.area'), `${fmt(areaHa)} ha`] as [string, string, string]] : []),
@@ -636,7 +640,7 @@ export function FeaturePopup({ selected, tahun, onClose }: { selected: Selected;
             </p>
           )}
           <div className="flex flex-col gap-1.5 border-t border-separator px-3.5 py-3">
-            <a href={`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`} target="_blank" rel="noopener noreferrer"
+            <a href={gmapsUrl(props, lat, lng, searchByName(layer))} target="_blank" rel="noopener noreferrer"
               className={cn(buttonVariants({ variant: 'secondary', size: 'sm', fullWidth: true }), POPUP_BTN, POPUP_BTN_2ND)}>
               <MapPin className="size-3" /> {t('map.gmaps')}
             </a>

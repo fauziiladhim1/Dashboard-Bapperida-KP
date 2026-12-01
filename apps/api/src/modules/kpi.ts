@@ -64,6 +64,8 @@ const layoutSchema = z.object({
     // hero/donut/panorama = template seperti kartu Penduduk Miskin, Tutupan Lahan, dan Rencana Pola Ruang.
     arrange: z.enum(['auto', 'side', 'stack', 'chartFirst', 'hero', 'donut', 'panorama']).optional(),
     caption: z.string().trim().max(300).optional(),
+    // Kartu Tren: topik grafik bawaan (id topik, mis. `kemiskinan`, `jalan`).
+    topic: z.string().regex(/^[a-zA-Z]{1,40}$/).optional(),
   })).max(100).refine((c) => new Set(c.map((x) => x.key)).size === c.length, { message: 'Kartu ganda di tata letak' }),
 });
 

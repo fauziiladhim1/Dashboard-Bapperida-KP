@@ -18,7 +18,7 @@ describe('db', () => {
     await sql`DROP DATABASE IF EXISTS sipwil_migrate_test`;
     await sql`CREATE DATABASE sipwil_migrate_test`;
     const fresh = createDb(env.DATABASE_URL.replace(/\/\w+$/, '/sipwil_migrate_test'), 1);
-    expect(await migrate(fresh)).toEqual(['001_init.sql', '002_tabular.sql', '003_media_meta.sql', '004_password_changed.sql', '005_feature_measures.sql', '006_kemiskinan_layer.sql', '007_kemiskinan_satu_layer.sql', '008_titik_tanpa_status.sql', '009_sumber_pariwisata.sql', '010_hapus_kawasan_pariwisata.sql', '011_jalan_kabupaten.sql', '012_ruas_kondisi.sql', '013_jalan_snap.sql', '014_hapus_rbi_status_tanah.sql', '015_tahun_data.sql', '016_zona_bahaya.sql', '017_taxiway.sql', '018_sync_tahun.sql', '019_kpi.sql', '020_bersih_data.sql', '021_kpi_chart.sql', '022_hapus_nip.sql', '023_ringkasan_layout.sql', '024_kpi_agregasi.sql', '025_soft_delete.sql', '026_tampilan_awal_dan_huruf.sql', '027_analyze_statistik.sql', '028_pengaturan.sql', '029_pengaturan_selesai.sql', '030_kpi_grafik_kedua.sql', '031_kpi_chart_panel.sql']);
+    expect(await migrate(fresh)).toEqual(['001_init.sql', '002_tabular.sql', '003_media_meta.sql', '004_password_changed.sql', '005_feature_measures.sql', '006_kemiskinan_layer.sql', '007_kemiskinan_satu_layer.sql', '008_titik_tanpa_status.sql', '009_sumber_pariwisata.sql', '010_hapus_kawasan_pariwisata.sql', '011_jalan_kabupaten.sql', '012_ruas_kondisi.sql', '013_jalan_snap.sql', '014_hapus_rbi_status_tanah.sql', '015_tahun_data.sql', '016_zona_bahaya.sql', '017_taxiway.sql', '018_sync_tahun.sql', '019_kpi.sql', '020_bersih_data.sql', '021_kpi_chart.sql', '022_hapus_nip.sql', '023_ringkasan_layout.sql', '024_kpi_agregasi.sql', '025_soft_delete.sql', '026_tampilan_awal_dan_huruf.sql', '027_analyze_statistik.sql', '028_pengaturan.sql', '029_pengaturan_selesai.sql', '030_kpi_grafik_kedua.sql', '031_kpi_chart_panel.sql', '032_kondisi_manual.sql', '033_ruas_nomor.sql', '034_wilayah_srs_geopark.sql', '035_ruas_props_indeks.sql', '036_tutupan_duplikat.sql', '037_layer_metadata.sql']);
     await fresh.end();
     await sql`DROP DATABASE sipwil_migrate_test`;
   });
@@ -79,6 +79,10 @@ describe('layers', () => {
     const cleared = await agent.patch(`${API}/layers/${id}`).send({ year: null }).expect(200);
     expect(cleared.body).toMatchObject({ year: null, name: 'Sekolah Dasar' });
     expect((await agent.patch(`${API}/layers/${id}`).send({ category: 'Pendidikan' }).expect(200)).body).toMatchObject({ category: 'Pendidikan', sortOrder: 5 });
+    // Metadata: diisi lalu dikosongkan ("" = NULL); field yang tidak dikirim tetap.
+    expect((await agent.patch(`${API}/layers/${id}`).send({ skala: '1:25.000', crsAsli: 'EPSG:32749', tanggalData: 'Mei 2025' }).expect(200)).body)
+      .toMatchObject({ skala: '1:25.000', crsAsli: 'EPSG:32749', tanggalData: 'Mei 2025' });
+    expect((await agent.patch(`${API}/layers/${id}`).send({ skala: '' }).expect(200)).body).toMatchObject({ skala: null, crsAsli: 'EPSG:32749' });
     await agent.patch(`${API}/layers/999999`).send({ name: 'X' + 'y'.repeat(3) }).expect(404);
 
     await agent.delete(`${API}/layers/${id}`).expect(403);

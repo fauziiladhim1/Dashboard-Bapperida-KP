@@ -1,6 +1,7 @@
 import { Calendar, DateField, DatePicker, Label } from '@heroui/react';
 import { parseDate, type CalendarDate, type DateValue } from '@internationalized/date';
 import { useState } from 'react';
+import { CalendarNav } from './CalendarNav';
 
 /** 'YYYY-MM-DD' → tanggal kalender; kosong/tidak sah = null (tidak melempar). */
 const toDate = (s?: string | null): CalendarDate | null => {
@@ -37,12 +38,9 @@ export function DateInput({ id, label, hideLabel, value, defaultValue, onChange,
         </DateField.Suffix>
       </DateField.Group>
       <DatePicker.Popover>
-        <Calendar aria-label={label}>
+        <Calendar aria-label={label} className="relative">
           <Calendar.Header>
-            <Calendar.YearPickerTrigger>
-              <Calendar.YearPickerTriggerHeading />
-              <Calendar.YearPickerTriggerIndicator />
-            </Calendar.YearPickerTrigger>
+            <CalendarNav />
             <Calendar.NavButton slot="previous" />
             <Calendar.NavButton slot="next" />
           </Calendar.Header>

@@ -10,11 +10,11 @@ import readXlsxFile from 'read-excel-file/node';
 import shp from 'shpjs';
 import { KECAMATAN_EXPR } from '../modules/features.js';
 import { getLayer } from '../modules/layers.js';
-import { insertFeatures, normalizeFeatures } from '../modules/upload.js';
+import { csvFeatures, insertFeatures, normalizeFeatures } from '../modules/upload.js';
 import { createDb, type Sql } from './client.js';
-import { miskinOutliers, parseKawasanCsv, parseKmlPolygons, parseLpju, parseMiskin, parseRuasCsv, parseRuasSk, ruasMeta } from './parse.js';
+import { miskinOutliers, parseDd1, parseKawasanCsv, parseKmlPolygons, parseLpju, parseMiskin, parseRuasCsv, parseRuasSk, ruasMeta } from './parse.js';
 import { JALAN_SLUG, touchJalan } from '../modules/tabular.js';
-import { LAYERS, MISKIN_SLUG, type LayerSeed } from './seed.js';
+import { LAYERS, MISKIN_SLUG, upsertLayer, type LayerSeed } from './seed.js';
 import { removeFiles, takeMedia } from '../lib/media.js';
 
 type Props = Record<string, unknown>;
@@ -84,7 +84,10 @@ const importTutupan = async (tx: Sql, auditDir: string) => {
   const layer = await resetLayer(tx, 'tutupan-lahan');
   // REMARK sumber salah ketik "Taxiwy": dibetulkan saat impor agar sama dengan kelas di seed.
   const fix = (k: string | null) => (k === 'Taxiwy' ? 'Taxiway' : k);
-  const features = (await readShp(auditDir, 'TutupanLahan')).map((f) => ({ ...f, properties: { kelas: fix(str(f.properties?.REMARK)) } }));
+  const mapped = (await readShp(auditDir, 'TutupanLahan')).map((f) => ({ ...f, properties: { kelas: fix(str(f.properties?.REMARK)) } }));
+  // SHP sumber memuat 10 poligon kembar persis (geometri & kelas sama); simpan sekali saja.
+  const seen = new Set<string>();
+  const features = mapped.filter((f) => { const k = JSON.stringify([f.geometry, f.properties]); return !seen.has(k) && !!seen.add(k); });
   await insert(tx, layer, 'TutupanLahan', features);
   return layer.id;
 };
@@ -257,6 +260,7 @@ const importSrs = async (tx: Sql, file: string, batasId: number) => {
   await tx`
     UPDATE features SET properties = properties || jsonb_build_object('luas_ha', round((ST_Area(geom::geography) / 1e4)::numeric, 2))
     WHERE layer_id = ${layer.id}`;
+  await wilayahPoligon(tx, layer.id);
   console.log(`  kawasan-strategis: ${dropped.count} SRS di luar Kulon Progo dibuang`);
 };
 
@@ -311,6 +315,140 @@ const importRuas = async (tx: Sql, file: string) => {
   console.log(`  ruas_jalan <- ${meta.wilayah} ${meta.tahun}: ${rows.length}`);
 };
 
+/** Layer baru belum ada di DB lama: dibuat dari seed dulu, lalu diisi ulang (resetLayer). */
+const freshLayer = async (tx: Sql, slug: string) => {
+  const seed = LAYERS.find((l) => l.slug === slug)!;
+  await upsertLayer(tx, seed, LAYERS.findIndex((l) => l.slug === slug));
+  // upsertLayer tidak mengubah tipe geometri layer lama; aman di sini karena fiturnya diganti seluruhnya.
+  await tx`UPDATE layers SET geom_type = ${seed.geomType} WHERE slug = ${slug}`;
+  return resetLayer(tx, slug);
+};
+const batasKab = (tx: Sql) => tx`(SELECT ST_Union(f.geom) AS geom FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = 'batas-administrasi')`;
+/**
+ * Kalurahan & kecamatan poligon dari irisan dengan batas administrasi: kalurahan yang menutup >= 10% luas fitur
+ * (maks. 3 nama; lebih dari itu ditulis "N kalurahan"), kecamatan dengan ambang sama (irisan tepi tidak dihitung). Popup tidak lagi "—".
+ */
+const wilayahPoligon = (tx: Sql, layerId: number) => tx`
+  UPDATE features f SET properties = f.properties || jsonb_strip_nulls(jsonb_build_object(
+    'kalurahan', CASE WHEN w.n_besar BETWEEN 1 AND 3 THEN w.kal ELSE w.n_semua || ' kalurahan' END, 'kecamatan', w.kec))
+  FROM (
+    SELECT f2.id,
+      string_agg(o.kal, ', ' ORDER BY o.luas DESC) FILTER (WHERE o.luas >= 0.1 * o.luas_f) AS kal,
+      count(*) FILTER (WHERE o.luas >= 0.1 * o.luas_f) AS n_besar, count(*) AS n_semua,
+      -- Poligon sangat luas (radius 15 km): tak ada kecamatan >= 10%, jadi cadangannya ambang 1%.
+      coalesce((SELECT string_agg(DISTINCT x.kec, ', ') FROM unnest(array_agg(o.kec) FILTER (WHERE o.luas >= 0.1 * o.luas_f)) x(kec)),
+               (SELECT string_agg(DISTINCT x.kec, ', ') FROM unnest(array_agg(o.kec) FILTER (WHERE o.luas >= 0.01 * o.luas_f)) x(kec))) AS kec
+    FROM features f2 CROSS JOIN LATERAL (
+      SELECT a.properties->>'kalurahan' AS kal, ${tx.unsafe(KECAMATAN_EXPR)} AS kec,
+             ST_Area(ST_Intersection(a.geom, f2.geom)::geography) AS luas, ST_Area(f2.geom::geography) AS luas_f
+      FROM features a JOIN layers b ON b.id = a.layer_id AND b.slug = 'batas-administrasi'
+      WHERE ST_Intersects(a.geom, f2.geom)) o
+    WHERE f2.layer_id = ${layerId} GROUP BY f2.id) w
+  WHERE f.id = w.id`;
+const luasHa = (tx: Sql, layerId: number) => tx`
+  UPDATE features SET properties = properties || jsonb_build_object('luas_ha', round((ST_Area(geom::geography) / 1e4)::numeric, 2))
+  WHERE layer_id = ${layerId}`;
+
+/** Zona Aerotropolis: nama file SHP -> zona; potongan satu zona digabung jadi satu fitur. */
+const AERO_FILES: Record<string, (p: Props) => string> = {
+  AirFrontMice: () => 'Air-Front MICE', Futuristic_Town: () => 'Futuristic Town', Science_Techno: () => 'Science Techno City',
+  SmartAgriculture: () => 'Smart Agriculture',
+  SmartTourism_Mountain_Ocean: (p) => (/mountain/i.test(String(p.KETERANGAN)) ? 'Smart Tourism (Mountain Side)' : 'Smart Tourism (Ocean Side)'),
+};
+const importAerotropolis = async (tx: Sql, dir: string) => {
+  const layer = await freshLayer(tx, 'aerotropolis');
+  const radius = await readShp(dir, 'Administrasi_Radius15km');
+  await insert(tx, layer, 'Administrasi_Radius15km', radius.map((f) => ({ ...f, properties: { nama: 'Kawasan Aerotropolis (radius 15 km)', zona: 'Radius 15 km' } })));
+  for (const [file, zona] of Object.entries(AERO_FILES)) {
+    const fs = await readShp(dir, file);
+    await insert(tx, layer, file, fs.map((f) => {
+      const p = f.properties ?? {};
+      const z = zona(p);
+      return { ...f, properties: { nama: z, zona: z, pola: str(p.Pola) ?? str(p.Keterang_1), kode: str(p.Kode) } };
+    }));
+  }
+  // Satu fitur per zona (potongan digabung). Radius 15 km disisipkan pertama: id terkecil = digambar paling bawah.
+  await tx`
+    WITH g AS (DELETE FROM features WHERE layer_id = ${layer.id} RETURNING properties, geom)
+    INSERT INTO features (layer_id, properties, geom)
+    SELECT ${layer.id}, jsonb_strip_nulls(jsonb_build_object('nama', min(properties->>'nama'), 'zona', properties->>'zona',
+             'pola', string_agg(DISTINCT properties->>'pola', ', '), 'kode', min(properties->>'kode'))),
+           ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Union(geom)), 3))
+    FROM g GROUP BY properties->>'zona' ORDER BY properties->>'zona' <> 'Radius 15 km'`;
+  await luasHa(tx, layer.id);
+  await wilayahPoligon(tx, layer.id);
+};
+
+/** Geopark: zona inti saja (SHP per geosite KCAG DIY), dipotong ke batas Kulon Progo. */
+const geoparkDir = (dataDir: string) => path.join(dataDir, '2025 - Zona Inti dan Zona Penyangga Geoheritage Geopark-20261130T045500Z-1-001', '2025 - Zona Inti dan Zona Penyangga Geoheritage Geopark');
+const importGeopark = async (tx: Sql, dataDir: string) => {
+  const layer = await freshLayer(tx, 'geopark');
+  const inti = path.join(geoparkDir(dataDir), 'SHP KCAG DIY 26_02_2025', 'SHP KCAG DIY 26_02_2025');
+  for (const f of (await readdir(inti)).filter((n) => n.endsWith('.shp'))) {
+    const name = f.slice(0, -4);
+    // Nama geosite dari nama file ("04._Goa_Kiskendo2" -> "Goa Kiskendo"): atribut Geosite tidak selalu terisi.
+    const geosite = name.replace(/^\d+\._/, '').replace(/_/g, ' ').replace(/\d+$/, '').trim();
+    await insert(tx, layer, f, (await readShp(inti, name)).map((x) => ({ ...x, properties: { geosite } })));
+  }
+  // Potong ke Kulon Progo; sisa < 20% luas asal = irisan tepi geosite kabupaten lain, dibuang.
+  await tx`
+    UPDATE features f SET properties = f.properties || jsonb_build_object('_asal', ST_Area(f.geom::geography)),
+      geom = ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Intersection(f.geom, k.geom)), 3))
+    FROM ${batasKab(tx)} k WHERE f.layer_id = ${layer.id}`;
+  const dropped = await tx`DELETE FROM features WHERE layer_id = ${layer.id}
+    AND (ST_IsEmpty(geom) OR ST_Area(geom::geography) < 0.2 * (properties->>'_asal')::float)`;
+  // Satu fitur per geosite: SHP Mangan Kliripan berisi belasan potongan kecil.
+  await tx`
+    WITH g AS (DELETE FROM features WHERE layer_id = ${layer.id} RETURNING properties, geom)
+    INSERT INTO features (layer_id, properties, geom)
+    SELECT ${layer.id}, jsonb_build_object('geosite', properties->>'geosite'), ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Union(geom)), 3))
+    FROM g GROUP BY properties->>'geosite'`;
+  await luasHa(tx, layer.id);
+  await wilayahPoligon(tx, layer.id);
+  console.log(`  geopark: ${dropped.count} fitur di luar Kulon Progo dibuang`);
+};
+
+/** Kawasan kumuh SK 53/C/2025: tabel lampiran (disalin dari PDF ke db/data/kumuh-2025.csv) -> titik per RT. */
+const importKumuh = async (tx: Sql) => {
+  const layer = await freshLayer(tx, 'kawasan-kumuh');
+  // Titik RT dibaca sebagai titik lalu dijadikan lingkaran seluas luas_ha (r = sqrt(luas / pi)), sesuai luas SK.
+  const points = await csvFeatures(tx, await readFile(new URL('./data/kumuh-2025.csv', import.meta.url)));
+  await insert(tx, { ...layer, geomType: 'Point' }, 'kumuh-2025.csv', points);
+  await tx`
+    UPDATE features SET geom = ST_Multi(ST_Buffer(geom::geography, sqrt((properties->>'luas_ha')::float * 1e4 / pi()), 16)::geometry)
+    WHERE layer_id = ${layer.id}`;
+};
+
+/** FORM DD-1 (DD1.xlsx) -> tabel survei ruas tahun `tahun`, menggantikan seluruh baris tahun itu. */
+const importDd1 = async (tx: Sql, file: string, tahun: number) => {
+  const [sheet] = await readXlsxFile(file);
+  const rows = parseDd1(sheet!.data as unknown[][]);
+  const old = await tx`DELETE FROM ruas_jalan WHERE tahun = ${tahun}`;
+  // Nama ruas kembar di kecamatan sama digabung (km dijumlah): kunci unik tabel = (wilayah, tahun, ruas).
+  await tx`
+    INSERT INTO ruas_jalan (kecamatan, wilayah, tahun, ruas, nomor, baik, sedang, rusak_ringan, rusak_berat, perbaikan)
+    SELECT kecamatan, kecamatan, ${tahun}, ruas, min(nomor), sum(baik), sum(sedang), sum(rr), sum(rb), 0
+    FROM jsonb_to_recordset(${tx.json(rows.map((r) => ({ kecamatan: r.kecamatan, ruas: r.ruas, nomor: r.nomor, baik: r.baik, sedang: r.sedang, rr: r.rusakRingan, rb: r.rusakBerat })))}::jsonb)
+      AS r(kecamatan text, ruas text, nomor text, baik numeric, sedang numeric, rr numeric, rb numeric)
+    GROUP BY kecamatan, ruas`;
+  const sum = (k: 'panjang' | 'baik' | 'sedang' | 'rusakRingan' | 'rusakBerat') => Math.round(rows.reduce((n, r) => n + r[k], 0) * 100) / 100;
+  console.log(`  ruas_jalan ${tahun} <- DD1: ${rows.length} ruas (${old.count} baris lama diganti); panjang ${sum('panjang')} km,`,
+    `baik ${sum('baik')}, sedang ${sum('sedang')}, rusak ringan ${sum('rusakRingan')}, rusak berat ${sum('rusakBerat')} km`);
+  const unmatched = await tx<{ ruas: string }[]>`
+    SELECT r.ruas FROM ruas_jalan r WHERE r.tahun = ${tahun} AND NOT EXISTS (
+      SELECT 1 FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
+      WHERE f.properties->>'nomor_ruas' = r.nomor OR ruas_key(f.properties->>'nama_ruas') IN (r.ruas_k, ruas_key_rev(r.ruas)))`;
+  if (unmatched.length) console.warn(`  ${unmatched.length} ruas DD1 tanpa pasangan di peta: ${unmatched.map((u) => u.ruas).join('; ')}`);
+  // Penamaan mengikuti SK Jalan: nomor sama tapi ejaan DD1 beda (mis. "Pulodadi" vs SK "Polodadi") -> nama SK.
+  const ejaan = await tx`
+    UPDATE ruas_jalan r SET ruas = f.properties->>'nama_ruas'
+    FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
+    WHERE r.tahun = ${tahun} AND f.properties->>'nomor_ruas' = r.nomor AND r.ruas IS DISTINCT FROM f.properties->>'nama_ruas'
+    RETURNING r.id`;
+  console.log(`  ${ejaan.count} nama ruas diseragamkan ke ejaan SK`);
+  await touchJalan(tx);
+};
+
 /** xlsx penduduk miskin -> layer `penduduk-miskin` (semua tahun), fitur = poligon kalurahan + tahun + jumlah. */
 const importMiskin = async (tx: Sql, file: string) => {
   const [sheet] = await readXlsxFile(file);
@@ -353,7 +491,12 @@ try {
     if (only === 'pju') return importPju(t, dir);
     if (only === 'jalan') return importJalanSk(t, dir);
     if (only === 'jalan-nasional' || only === 'jalan-provinsi') return importJalanStatus(t, dir, only);
-    if (only) throw new Error(`--only=${only} tidak dikenal (pakai: titik, pju, jalan, jalan-nasional, jalan-provinsi)`);
+    if (only === 'aerotropolis') return importAerotropolis(t, path.join(dir, 'Aerotropolis'));
+    if (only === 'geopark') return importGeopark(t, dir);
+    if (only === 'kumuh') return importKumuh(t);
+    // DD1 survei Okt-Des 2025 (Lembar Kontrol: "DD1 Tahun 2026"); dicatat tahun pelaksanaan survei kecuali --tahun=.
+    if (only === 'dd1') return importDd1(t, path.join(dir, 'DD1.xlsx'), Number(process.argv.find((a) => a.startsWith('--tahun='))?.slice(8) ?? 2025));
+    if (only) throw new Error(`--only=${only} tidak dikenal (pakai: titik, pju, jalan, jalan-nasional, jalan-provinsi, aerotropolis, geopark, kumuh, dd1)`);
     console.log('Layer RBI:');
     await importLayers(t, rbiDir, dir);
     console.log('Tabel:');

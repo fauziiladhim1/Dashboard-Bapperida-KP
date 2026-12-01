@@ -20,6 +20,20 @@ const filled = (v: unknown) => v != null && String(v).trim() !== '';
 export const labelKey = (p: Props, layer: Layer | undefined): string | undefined =>
   ['nama', 'nama_ruas', 'name', layer?.style?.classField, 'kalurahan', 'desa', 'kecamatan'].find((k): k is string => !!k && filled(p[k]));
 
+/** Titik yang memang terdaftar sebagai tempat di Google Maps (destinasi wisata): dicari lewat namanya. */
+export const searchByName = (layer: Pick<Layer, 'geomType' | 'category'> | undefined) =>
+  layer?.geomType === 'Point' && layer.category === 'Pariwisata';
+
+/**
+ * Tautan Google Maps. `byName`: kolom cari Google Maps berisi "nama, Kulon Progo" (tempat terdaftar, mis. destinasi
+ * wisata). Selain itu (jalan, poligon, titik PJU, dsb. yang tidak terdaftar sebagai tempat) memakai koordinat.
+ */
+export const gmapsUrl = (p: Props, lat?: number, lng?: number, byName = false) => {
+  const name = byName ? ['nama', 'name'].map((k) => p[k]).find(filled) : undefined;
+  const query = name ? `${String(name).trim()}, Kulon Progo` : lat != null && lng != null ? `${lat},${lng}` : 'Kulon Progo';
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+};
+
 /** Nama tampilan fitur, sama untuk tooltip, popup, dan pencarian; kelas memakai label tampilannya. */
 export const featureLabel = (p: Props, layer: Layer | undefined, id: unknown) => {
   const k = labelKey(p, layer);

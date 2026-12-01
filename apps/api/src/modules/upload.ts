@@ -71,6 +71,73 @@ export const parseGeoJson = (buf: Buffer): ShpFeature[] => {
   throw new HttpError(400, 'GeoJSON harus berupa FeatureCollection atau Feature');
 };
 
+/**
+ * CSV (RFC 4180: kutip ganda, "" di dalam kutip, CRLF/LF, BOM) jadi baris sel. Pemisah `;` (Excel berlokal Indonesia)
+ * atau `,`, dipilih dari baris judul.
+ */
+export const parseCsv = (text: string): string[][] => {
+  const src = text.replace(/^\uFEFF/, '');
+  const head = src.slice(0, src.search(/\r?\n|$/));
+  const sep = (head.match(/;/g)?.length ?? 0) > (head.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === sep) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((v) => v.trim()));
+};
+
+const WKT_COLS = ['geometry_wkt', 'wkt', 'geometry', 'geom'];
+const LAT_COLS = ['lat', 'latitude', 'lintang', 'y'];
+const LON_COLS = ['lon', 'lng', 'long', 'longitude', 'bujur', 'x'];
+/** Kolom ekspor/teknis yang bukan atribut layer (ekspor CSV aplikasi menambah id, tahun_data, diperbarui). */
+const CSV_SKIP = new Set(['id', 'tahun_data', 'diperbarui', ...WKT_COLS, ...LAT_COLS, ...LON_COLS]);
+
+/**
+ * Tabel CSV jadi fitur: geometri dari kolom WKT (format ekspor CSV aplikasi, `geometry_wkt`) atau pasangan lintang/bujur
+ * (titik, desimal koma diterima). WKT diurai PostGIS dalam satu query; WKT rusak = 400. Baris tanpa geometri dilewati
+ * (dihitung `skipped`), sama dengan SHP.
+ */
+export const csvFeatures = async (sql: Sql, buf: Buffer): Promise<ShpFeature[]> => {
+  const [header, ...body] = parseCsv(buf.toString('utf8'));
+  if (!header || !body.length) throw new HttpError(400, 'CSV kosong atau tanpa baris data');
+  const cols = header.map((h) => h.trim());
+  const find = (names: string[]) => cols.findIndex((c) => names.includes(c.toLowerCase()));
+  const [w, la, lo] = [find(WKT_COLS), find(LAT_COLS), find(LON_COLS)];
+  if (w < 0 && (la < 0 || lo < 0)) throw new HttpError(400, 'CSV butuh kolom geometry_wkt (WKT) atau pasangan lat/lon');
+  const num = (v?: string) => (v?.trim() ? Number(v.trim().replace(',', '.')) : NaN);
+  let geoms: (unknown | null)[];
+  if (w >= 0) {
+    const wkts = body.map((r) => r[w]?.trim() || null);
+    try {
+      geoms = (await sql<{ g: unknown }[]>`
+        SELECT ST_AsGeoJSON(ST_GeomFromText(u.w, 4326), 7)::json AS g FROM unnest(${wkts}::text[]) WITH ORDINALITY u(w, i) ORDER BY u.i`).map((r) => r.g);
+    } catch {
+      throw new HttpError(400, 'Kolom WKT berisi geometri yang tidak valid');
+    }
+  } else {
+    geoms = body.map((r) => {
+      const [y, x] = [num(r[la]), num(r[lo])];
+      return Number.isFinite(x) && Number.isFinite(y) ? { type: 'Point', coordinates: [x, y] } : null;
+    });
+  }
+  return body.map((r, i) => ({
+    type: 'Feature', geometry: geoms[i] ?? null,
+    properties: Object.fromEntries(cols.flatMap((c, j) => (CSV_SKIP.has(c.toLowerCase()) || !r[j]?.trim() ? [] : [[c, r[j]!.trim()]]))),
+  }));
+};
+
 /** Memastikan zip berisi tepat satu shapefile lengkap (.shp + .shx + .dbf) dan isi terdekompresi di bawah DECOMP_CAP. */
 export const inspectZip = async (buf: Buffer): Promise<{ hasPrj: boolean }> => {
   if (!buf.subarray(0, 4).equals(ZIP_MAGIC)) throw new HttpError(400, 'File bukan arsip .zip yang valid');
@@ -221,15 +288,17 @@ export const uploadRouter = (sql: Sql, uploadDir: string): Router => {
   const router = Router();
   const editor = requireRole(...EDITORS);
 
-  // Shapefile (.zip) atau GeoJSON (.geojson/.json); setelah dibaca keduanya lewat validasi & simpan yang sama.
-  router.post('/layers/:slug/upload', editor, memory(50, /\.(zip|geojson|json)$/i), async (req, res) => {
+  // Shapefile (.zip), GeoJSON (.geojson/.json), atau tabel CSV; setelah dibaca semuanya lewat validasi & simpan yang sama.
+  router.post('/layers/:slug/upload', editor, memory(50, /\.(zip|geojson|json|csv)$/i), async (req, res) => {
     const layer = await getLayer(sql, req.params.slug);
     assertWritable(layer);
     const { mode, dryRun, tahun, map } = uploadQuery.parse(req.query);
     const file = requireFile(req.file);
-    const geojson = !/\.zip$/i.test(file.originalname);
-    const { hasPrj } = geojson ? { hasPrj: true } : await inspectZip(file.buffer);
-    const parsed = geojson ? { features: parseGeoJson(file.buffer) } : (await shp(file.buffer).catch(() => {
+    const csv = /\.csv$/i.test(file.originalname);
+    const geojson = !csv && !/\.zip$/i.test(file.originalname);
+    // CSV & GeoJSON selalu WGS84 (lintang/bujur atau WKT EPSG:4326): tidak ada .prj yang perlu diperiksa.
+    const { hasPrj } = geojson || csv ? { hasPrj: true } : await inspectZip(file.buffer);
+    const parsed = csv ? { features: await csvFeatures(sql, file.buffer) } : geojson ? { features: parseGeoJson(file.buffer) } : (await shp(file.buffer).catch(() => {
       throw new HttpError(400, 'Shapefile tidak dapat dibaca');
     })) as { features: ShpFeature[] };
     // SHP SK mentah (kolom Nama_Ruas, Panjang, ...) dipetakan ke atribut layer, sama seperti skrip import.
@@ -237,7 +306,7 @@ export const uploadRouter = (sql: Sql, uploadDir: string): Router => {
     if (map) applyMap(parsed.features, map, layer);
     const { valid, errors, skipped } = normalizeFeatures(parsed.features, layer.geomType, layer);
     if (errors.length) throw new HttpError(400, `${errors.length} fitur tidak valid. ${errors.slice(0, 5).join('; ')}`);
-    if (!valid.length) throw new HttpError(400, geojson ? 'GeoJSON tidak berisi fitur' : 'Shapefile tidak berisi fitur');
+    if (!valid.length) throw new HttpError(400, csv ? 'CSV tidak berisi baris bergeometri' : geojson ? 'GeoJSON tidak berisi fitur' : 'Shapefile tidak berisi fitur');
 
     const columns = Object.keys(valid[0]!.properties);
     const summary = { count: valid.length, skipped, hasPrj, columns, missingFields: layer.fields.map((f) => f.key).filter((k) => !columns.includes(k)) };

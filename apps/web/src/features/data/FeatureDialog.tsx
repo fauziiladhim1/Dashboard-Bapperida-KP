@@ -17,7 +17,7 @@ import { AppModal } from '@/components/common/AppModal';
 import { ErrorAlert } from '@/components/common/ErrorAlert';
 import { Tip } from '@/components/common/Tip';
 import { UrgencyBadge } from '@/components/common/UrgencyBadge';
-import { featureLabel } from '@/components/map/MapOverlays';
+import { featureLabel, gmapsUrl } from '@/components/map/MapOverlays';
 import { fmtDateTime } from '@/lib/format';
 import { confirmEdit, toast, toastError } from '@/lib/notify';
 import { useT } from '@/lib/prefs';
@@ -136,6 +136,8 @@ export function FeatureDialog({ layer, featureId, readOnly, onClose, onSaved, dr
         const raw = String(form.get(f.key)).trim();
         properties[f.key] = parseRaw(f.type, raw);
       }
+      // Kondisi manual ruas SK (bukan field layer): kosong = null, kembali mengikuti survei.
+      if (form.has('kondisi_manual')) properties.kondisi_manual = String(form.get('kondisi_manual')).trim() || null;
       // Geometri dikirim hanya bila diisi/diubah; teks tak valid ditolak dengan alasan yang jelas.
       const changed = text.trim() !== initialWkt.trim();
       if (isNew || changed) {
@@ -228,16 +230,21 @@ export function FeatureDialog({ layer, featureId, readOnly, onClose, onSaved, dr
                 const def = value === null || value === undefined ? '' : String(value);
                 // Select/NumberField HeroUI menambah tanda * sendiri bila isRequired; teks biasa diberi tanda manual.
                 const label = <Label htmlFor={f.key}>{f.label}{f.required && !['select', 'boolean', 'integer', 'number'].includes(f.type) && <span className="text-accent"> *</span>}</Label>;
-                // Kondisi ruas SK dihitung dari tabel survei (API ruas_props): tampil terkunci, tidak diisi tangan.
+                // Kondisi ruas SK dihitung dari tabel survei (API ruas_props). Dropdown mengisi `kondisi_manual` yang
+                // menimpa hasil survei (mis. ruas baru diperbaiki); kosongkan = kembali ikut survei.
                 const derived = layer.slug === 'jalan-kabupaten' && f.key === 'kondisi';
+                const survey = current?.properties.kondisi_survei ?? current?.properties.kondisi;
                 if (f.type === 'select') return (
-                  <Select key={f.key} name={derived ? undefined : f.key} isRequired={f.required} isDisabled={readOnly || derived} defaultSelectedKey={def || null} placeholder={t('feat.choose')} className="flex flex-col gap-2"
-                    onSelectionChange={f.key === 'kondisi' ? (k) => setKondisi(k === null ? null : String(k)) : undefined}>
+                  <Select key={f.key} name={derived ? 'kondisi_manual' : f.key} isRequired={f.required} isDisabled={readOnly}
+                    defaultSelectedKey={(derived ? String(current?.properties.kondisi_manual ?? '') : def) || null}
+                    placeholder={derived && survey ? t('feat.kondisiSurvey', { kondisi: String(survey) }) : t('feat.choose')} className="flex flex-col gap-2"
+                    onSelectionChange={f.key === 'kondisi' ? (k) => setKondisi(k === null ? (derived ? String(survey ?? '') || null : null) : String(k)) : undefined}>
                     {label}
                     <Select.Trigger id={f.key}><Select.Value />{!f.required && !readOnly && <Select.ClearButton />}<Select.Indicator /></Select.Trigger>
                     <Select.Popover>
-                      <ListBox>{f.options?.map((o) => <ListBox.Item key={o} id={o} textValue={o}>{o}<ListBox.ItemIndicator /></ListBox.Item>)}</ListBox>
+                      <ListBox>{f.options?.filter((o) => !derived || o !== 'Belum Disurvei').map((o) => <ListBox.Item key={o} id={o} textValue={o}>{o}<ListBox.ItemIndicator /></ListBox.Item>)}</ListBox>
                     </Select.Popover>
+                    {derived && !readOnly && <p className="text-xs text-muted">{t('feat.kondisiHint')}</p>}
                   </Select>
                 );
                 // Ya/Tidak: dropdown yang sama dengan Pilihan (nilai form "true"/"false" → boolean saat simpan).
@@ -321,7 +328,7 @@ export function FeatureDialog({ layer, featureId, readOnly, onClose, onSaved, dr
                 <div className="flex gap-1">
                   {/* Pencarian dibuka di browser pengguna; aplikasi tidak mengambil data dari layanan peta pihak ketiga. */}
                   {!readOnly && layer.geomType === 'Point' && typeof current?.properties.nama === 'string' && (
-                    <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${current.properties.nama}, Kulon Progo`)}`}
+                    <a href={gmapsUrl(current.properties, undefined, undefined, true)}
                       target="_blank" rel="noopener noreferrer" title={t('feat.findPlaceHint')} className={buttonVariants({ size: 'sm', variant: 'ghost' })}>
                       <Magnifier className="size-4" />{t('feat.findPlace')}
                     </a>

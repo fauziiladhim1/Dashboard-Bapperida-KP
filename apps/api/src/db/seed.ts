@@ -11,11 +11,16 @@ export type LayerSeed = {
   geomType: 'Point' | 'LineString' | 'Polygon';
   style: {
     color: string; classField?: string; classes?: Record<string, string>; labels?: Record<string, string>; groups?: Record<string, string[]>; outline?: boolean; ordinal?: string[];
+    classInfo?: Record<string, string>;
     steps?: { field: string; stops: { min: number; label: string; color: string }[] };
   };
   fields: Field[];
   /** Asal data, tampil di popup peta. */
   sumber?: string;
+  /** Metadata layer (panel layer & ekspor peta): skala peta sumber, CRS file asli (.prj), tanggal data. */
+  skala?: string;
+  crs?: string;
+  tanggal?: string;
   source?: string;
   filter?: { field: string; values: string[] };
   visible?: boolean;
@@ -25,6 +30,9 @@ const select = (key: string, label: string, options: string[], required = true):
 const text = (key: string, label: string, required = false): Field => ({ key, label, type: 'text', required });
 const num = (key: string, label: string): Field => ({ key, label, type: 'number' });
 const palette = (keys: string[], colors: string[]): Record<string, string> => Object.fromEntries(keys.map((k, i) => [k, colors[i]!]));
+/** CRS dari file .prj sumber; semua data disimpan sebagai EPSG:4326 setelah impor. */
+const WGS84 = 'WGS 84 (EPSG:4326)';
+const UTM49S = 'WGS 84 / UTM 49S (EPSG:32749)';
 
 /** Kelas penggunaan lahan (kolom TutupLahan `Kesesuaian_Pola_Ruang_dan_Penggunaan_Lahan.shp`, SHP Audit 2024). */
 export const KELAS_PL = [
@@ -52,14 +60,20 @@ const POLA_GROUPS: Record<string, string[]> = {
   Prasarana: ['Badan Jalan'],
 };
 const KELAS_POLA = Object.values(POLA_GROUPS).flat();
-// ponytail: rona mendekati Permen ATR/BPN 14/2021 (lindung hijau tua/tosca, pertanian kuning-hijau, permukiman jingga,
-// industri ungu, pariwisata RGB 255 165 255); tiap pasangan CIE76 dE >= 15. Ganti dengan RGB lampiran Permen bila tersedia.
-const POLA_COLORS = [
-  '#1E6B2D', '#7FDCC4', '#3D8B8B', '#0B4F3C', '#A0785A', '#2E9E6B', '#B03A2E', '#97DBF2',
-  '#4CAF50', '#8BC34A', '#00A8A8', '#C5E384', '#E6F542', '#F2A93B', '#3F7FD9', '#1A3E8C',
-  '#6B4E3D', '#7B2D8E', rgb(255, 165, 255), '#F57C00', '#FFE08A', '#CD6699', '#6C6C9C',
-  '#9E9E9E',
-];
+// RGB Lampiran VII Permen ATR/BPN 14/2021: Tabel VII.7 (simbolisasi rencana pola ruang RTRW kabupaten) dan
+// Tabel VII.9 (Badan Jalan, ketentuan tambahan). Kunci = nama kelas pola_ruang di data.
+const POLA_RGB: Record<string, [number, number, number]> = {
+  'Kawasan Hutan Lindung': [50, 95, 40], 'Kawasan Perlindungan Setempat': [5, 215, 215],
+  'Kawasan Konservasi di Wilayah Pesisir dan Pulau-Pulau Kecil': [0, 130, 125], 'Suaka Margasatwa': [110, 110, 225],
+  'Kawasan Cagar Alam Geologi': [110, 135, 110], 'Kawasan Ekosistem Mangrove': [45, 150, 110], 'Kawasan Cagar Budaya': [255, 55, 205],
+  'Badan Air': [151, 219, 242], 'Kawasan Hutan Produksi Tetap': [125, 180, 55], 'Kawasan Hutan Produksi Terbatas': [75, 155, 55],
+  'Kawasan Perkebunan': [175, 175, 55], 'Kawasan Perkebunan Rakyat': [155, 200, 155], 'Kawasan Tanaman Pangan': [200, 245, 70],
+  'Kawasan Hortikultura': [230, 255, 75], 'Kawasan Perikanan Budi Daya': [130, 185, 210], 'Kawasan Perikanan Tangkap': [100, 155, 210],
+  'Kawasan Pertambangan Mineral Logam': [45, 65, 95], 'Kawasan Peruntukan Industri': [105, 0, 0], 'Kawasan Pariwisata': [255, 165, 255],
+  'Kawasan Permukiman Perkotaan': [245, 155, 30], 'Kawasan Permukiman Perdesaan': [235, 155, 60], 'Kawasan Transportasi': [215, 55, 0],
+  'Kawasan Pertahanan dan Keamanan': [155, 0, 255], 'Badan Jalan': [235, 30, 30],
+};
+const POLA_COLORS = KELAS_POLA.map((k) => rgb(...POLA_RGB[k]!));
 /** Tutupan lahan (kolom REMARK `TutupanLahan.shp`, SHP Audit 2024); REMARK kosong disimpan null. */
 const TUTUPAN_GROUPS: Record<string, string[]> = {
   Permukiman: ['Permukiman dan Tempat Kegiatan'],
@@ -89,9 +103,17 @@ const STRATEGIS = ['SRS', 'Aerotropolis', 'Penyangga KSPN Borobudur', 'Geopark']
 const SRS = ['SRS Perbukitan Menoreh', 'SRS Pantai Selatan Kulon Progo', 'SRS Pusat Kota Wates', 'SRS Makam Girigondo'];
 /** Kawasan RIPPARDA Kulon Progo: KPPD = Kawasan Pengembangan Pariwisata Daerah, KSPD = Kawasan Strategis Pariwisata Daerah. */
 const KAWASAN_WISATA = ['KPPD 1', 'KPPD 2', 'KSPD 1', 'KSPD 2', 'KSPD 3'];
+const KPPD_INFO = 'KPPD (Kawasan Pengembangan Pariwisata Daerah) adalah ruang pariwisata yang memiliki komponen kepariwisataan dan tema produk wisata dominan yang menjadi citra kawasannya.';
+const KSPD_INFO = 'KSPD (Kawasan Strategis Pariwisata Daerah) adalah kawasan yang fungsi utamanya pariwisata atau berpotensi untuk pariwisata, dan berpengaruh penting pada pertumbuhan ekonomi, sosial budaya, sumber daya alam, daya dukung lingkungan, serta pertahanan dan keamanan.';
 const TEMA_WISATA = ['Perkotaan Wates', 'Nanggulan-Sentolo-Lendah', 'Pansela Kulon Progo - Aerotropolis', 'Menoreh Selatan', 'Menoreh Utara'];
 export const JENIS_LAMPU = ['LED', 'SON-T', 'HPL', 'Hilang', 'Tidak Tercatat'];
 const SUMBER_AUDIT = 'SHP Audit 2024, Bapperida Kulon Progo';
+/** Zona kawasan Aerotropolis (nama file SHP Bapperida) + batas luar radius 15 km. */
+export const ZONA_AERO = ['Air-Front MICE', 'Futuristic Town', 'Science Techno City', 'Smart Agriculture', 'Smart Tourism (Mountain Side)', 'Smart Tourism (Ocean Side)', 'Radius 15 km'];
+/** Geosite zona inti Geoheritage di Kulon Progo (KCAG DIY 26/02/2025); satu warna per geosite. */
+export const GEOSITE_KP = ['Goa Kiskendo', 'Mangan Kliripan - Karangsari', 'Puncak Tebing Kaldera Purba Kendil-Suroloyo', 'Perbukitan Asal Struktur Geologi Widosari', 'Formasi Nanggulan Eosen Kalibawang'];
+/** Kawasan kumuh SK 53/C/2025 (nama kawasan = kalurahan). */
+const KAWASAN_KUMUH = ['Giripeni', 'Wates', 'Brosot', 'Tawangsari', 'Sendangsari', 'Margosari', 'Wijimulyo'];
 
 /** Slug layer penduduk miskin; dibaca juga oleh deret waktu di stats. */
 export const MISKIN_SLUG = 'penduduk-miskin';
@@ -132,13 +154,16 @@ export const LAYERS: LayerSeed[] = [
     style: { color: '#111827' },
     fields: [text('kalurahan', 'Kalurahan', true), text('kecamatan', 'Kecamatan', true)],
     sumber: SUMBER_AUDIT,
+    crs: WGS84,
   },
   ...(['Nasional', 'Provinsi'] as const).map((status, i): LayerSeed => ({
     // Ruas jalan berstatus nasional/provinsi (bukan kewenangan kabupaten); `kapanewon` = kapanewon yang dilalui.
     slug: `jalan-${status.toLowerCase()}`, name: `Jalan ${status}`, category: 'Infrastruktur', geomType: 'LineString',
-    style: { color: ['#7C3AED', '#2563EB'][i]! },
+    // Warna Tabel VII.6 Permen ATR/BPN 14/2021: jalan nasional = arteri primer (255 81 0), provinsi = kolektor primer (255 140 0).
+    style: { color: [rgb(255, 81, 0), rgb(255, 140, 0)][i]! },
     fields: [text('nama_ruas', 'Nama Ruas', true), text('nomor_ruas', 'Nomor Ruas'), text('fungsi', 'Fungsi Jalan'), text('kapanewon', 'Kapanewon'), num('panjang_km', 'Panjang (km)')],
     sumber: `Data Jalan ${status} Kulon Progo`,
+    crs: UTM49S,
   })),
   {
     // Geometri SK Jalan Kabupaten (415 ruas). Kondisi & km per kondisi dihitung saat query dari tabel survei `ruas_jalan`
@@ -151,6 +176,7 @@ export const LAYERS: LayerSeed[] = [
       text('kapanewon', 'Kapanewon'), num('panjang_km', 'Panjang (km)'), select('kondisi', 'Kondisi', KONDISI_JALAN, false),
     ],
     sumber: 'SK Jalan Kabupaten Kulon Progo (Draft Final rev3), DPUPKP; kondisi dari survei ruas DPUPKP',
+    crs: WGS84,
   },
   {
     slug: 'potensi-bencana', name: 'Potensi Bencana', category: 'Kebencanaan', geomType: 'Polygon',
@@ -171,32 +197,69 @@ export const LAYERS: LayerSeed[] = [
       select('pola_ruang', 'Rencana Pola Ruang', KELAS_POLA, false), select('kesesuaian', 'Kesesuaian', KESESUAIAN, false),
     ],
     sumber: SUMBER_AUDIT,
+    crs: WGS84,
   },
   {
     slug: 'tutupan-lahan', name: 'Tutupan Lahan', category: 'Tata Ruang', geomType: 'Polygon',
     style: { color: '#78716C', classField: 'kelas', classes: palette(KELAS_TUTUPAN, TUTUPAN_COLORS), groups: TUTUPAN_GROUPS },
     fields: [select('kelas', 'Tutupan Lahan', KELAS_TUTUPAN, false)],
     sumber: SUMBER_AUDIT,
+    crs: WGS84,
   },
   {
     slug: 'utilitas-umum', name: 'Kelengkapan Utilitas Umum', category: 'Infrastruktur', geomType: 'Point',
     style: { color: '#0891B2', classField: 'jenis', classes: palette(UTILITAS, ['#0EA5E9', '#78716C', '#6366F1', '#EAB308', '#A855F7', '#EF4444', '#22C55E', '#14B8A6', '#1D4ED8', '#F97316', '#DB2777']) },
     fields: [text('nama', 'Nama', true), select('jenis', 'Jenis Utilitas', UTILITAS), select('kondisi', 'Kondisi', ['Baik', 'Rusak'], false)],
     sumber: 'Peta Rupabumi Indonesia 1:25.000, Badan Informasi Geospasial',
+    skala: '1:25.000', crs: WGS84,
   },
   {
     slug: 'kawasan-strategis', name: 'Kawasan Strategis', category: 'Tata Ruang', geomType: 'Polygon',
     // Kelas per nama SRS (garis tepi): rona dibedakan tegas agar tiap SRS terbaca; kawasan non-SRS
     // (Aerotropolis, Geopark, penyangga KSPN) bila diunggah memakai warna dasar sosial budaya Permen 14/2021.
     style: { color: KS_SOSBUD, classField: 'nama', classes: palette(SRS, ['#7B2FBE', '#0E7490', KS_EKONOMI, KS_SDA]), outline: true },
-    fields: [text('nama', 'Nama Kawasan', true), select('jenis', 'Jenis Kawasan', STRATEGIS), num('luas_ha', 'Luas (ha)'), text('dasar_hukum', 'Dasar Hukum')],
+    fields: [text('nama', 'Nama Kawasan', true), select('jenis', 'Jenis Kawasan', STRATEGIS), num('luas_ha', 'Luas (ha)'), text('dasar_hukum', 'Dasar Hukum'), text('kalurahan', 'Kalurahan'), text('kecamatan', 'Kecamatan')],
     sumber: 'Sebaran 18 SRS DIY (KML), Pemda DIY',
+    crs: WGS84,
+  },
+  {
+    // Zona pengembangan kawasan Aerotropolis YIA + batas luar radius 15 km bandara (gabungan 50 kalurahan, abu muda di bawah zona).
+    slug: 'aerotropolis', name: 'Kawasan Aerotropolis', category: 'Tata Ruang', geomType: 'Polygon',
+    style: { color: '#0EA5E9', classField: 'zona', classes: palette(ZONA_AERO, ['#E11D48', '#7C3AED', '#2563EB', '#65A30D', '#0D9488', '#06B6D4', '#CBD5E1']) },
+    fields: [text('nama', 'Nama', true), select('zona', 'Zona', ZONA_AERO), text('pola', 'Pola Ruang'), text('kode', 'Kode'), num('luas_ha', 'Luas (ha)')],
+    sumber: 'SHP Kawasan Aerotropolis, Bapperida Kulon Progo',
+    crs: UTM49S,
+  },
+  {
+    // Hanya zona inti (deliniasi geosite KCAG DIY 26/02/2025), dipotong ke batas Kulon Progo. Zona penyangga tidak
+    // dimuat agar layer ringan (permintaan Bapperida, 30 Nov 2026).
+    slug: 'geopark', name: 'Geoheritage Geopark', category: 'Pariwisata', geomType: 'Polygon',
+    // Warna keluarga Kawasan Cagar Alam Geologi Tabel VII.7 Permen ATR/BPN 14/2021 (CAG, LGE-1..LGE-4), satu per geosite.
+    style: { color: rgb(110, 135, 110), classField: 'geosite', classes: palette(GEOSITE_KP, [rgb(110, 135, 110), rgb(150, 135, 150), rgb(180, 135, 150), rgb(210, 135, 180), rgb(205, 135, 100)]) },
+    fields: [text('geosite', 'Geosite', true), num('luas_ha', 'Luas (ha)'), text('kalurahan', 'Kalurahan'), text('kecamatan', 'Kecamatan')],
+    sumber: 'SHP KCAG DIY 26/02/2025 (zona inti geosite), Dinas Kebudayaan DIY',
+    crs: UTM49S, tanggal: '26 Februari 2025',
+  },
+  {
+    // Poligon per RT dari tabel lampiran SK (peta SK hanya gambar): lingkaran seluas `luas_ha` di titik koordinat RT,
+    // jadi luas & letak sesuai SK, bentuk batasnya perkiraan. Ganti dengan SHP deliniasi DPUPKP bila tersedia.
+    slug: 'kawasan-kumuh', name: 'Kawasan Kumuh 2025-2029', category: 'Permukiman', geomType: 'Polygon',
+    style: { color: '#881337', classField: 'kawasan', classes: palette(KAWASAN_KUMUH, ['#DC2626', '#EA580C', '#D97706', '#9333EA', '#DB2777', '#0891B2', '#4D7C0F']) },
+    fields: [
+      select('kawasan', 'Kawasan', KAWASAN_KUMUH), text('rt_rw', 'RT/RW'), text('kalurahan', 'Kalurahan'), text('kapanewon', 'Kapanewon'),
+      num('luas_ha', 'Luas (ha)'), num('penduduk', 'Jumlah Penduduk (jiwa)'), text('kepadatan', 'Kepadatan (jiwa/ha)'),
+      num('nilai_kekumuhan', 'Nilai Kekumuhan'), text('tingkat', 'Tingkat Kekumuhan'), num('nilai_pertimbangan', 'Nilai Pertimbangan Lain'),
+      select('pertimbangan', 'Pertimbangan Lain', ['Tinggi', 'Sedang', 'Rendah'], false), text('legalitas', 'Legalitas Lahan'), text('prioritas', 'Prioritas'),
+    ],
+    sumber: 'Keputusan Bupati Kulon Progo Nomor 53/C/2025 (Lampiran A)',
   },
   {
     slug: 'destinasi-pariwisata', name: 'Destinasi Pariwisata', category: 'Pariwisata', geomType: 'Point',
     style: {
       color: '#DB2777', classField: 'kawasan', classes: palette(KAWASAN_WISATA, ['#E11D48', '#F59E0B', '#0891B2', '#16A34A', '#7C3AED']),
       labels: Object.fromEntries(KAWASAN_WISATA.map((k, i) => [k, `${k} ${TEMA_WISATA[i]}`])),
+      // Definisi Pasal 1 angka 12 & 13 RIPPARDA Kulon Progo 2026-2045 (Perda 10/2025).
+      classInfo: Object.fromEntries(KAWASAN_WISATA.map((k) => [k, k.startsWith('KPPD') ? KPPD_INFO : KSPD_INFO])),
     },
     // Tema kawasan sudah tercakup di label kelas ("KSPD 2 Menoreh Selatan"): tidak disimpan sebagai atribut terpisah.
     fields: [text('nama', 'Nama Destinasi', true), select('kawasan', 'Kawasan Pariwisata', KAWASAN_WISATA)],
@@ -212,6 +275,7 @@ export const LAYERS: LayerSeed[] = [
       num('tahun_pasang', 'Tahun Pemasangan'), text('pengadaan', 'Pengadaan'), text('no_tiang', 'No. Tiang'), text('keterangan', 'Keterangan'),
     ],
     sumber: 'Dinas Perhubungan Kulon Progo (DISHUB_LPJU, Mei 2025)',
+    crs: WGS84, tanggal: 'Mei 2025',
   },
   MISKIN_LAYER,
   // Alat gambar halaman Peta: catatan rencana (titik/garis/area) yang digambar editor di atas peta, dilihat semua pengguna.
@@ -226,12 +290,15 @@ export const LAYERS: LayerSeed[] = [
 export const upsertLayer = async (sql: Sql, l: LayerSeed, sortOrder: number): Promise<void> => {
   const [source] = l.source ? await sql<{ id: number }[]>`SELECT id FROM layers WHERE slug = ${l.source}` : [];
   await sql`
-    INSERT INTO layers (slug, name, category, year, geom_type, style, fields, sumber, source_layer_id, filter, visible_default, sort_order)
+    INSERT INTO layers (slug, name, category, year, geom_type, style, fields, sumber, skala, crs_asli, tanggal_data, source_layer_id, filter, visible_default, sort_order)
     VALUES (${l.slug}, ${l.name}, ${l.category}, ${l.year ?? null}, ${l.geomType}, ${sql.json(l.style)}::jsonb,
-            ${sql.json(l.fields)}::jsonb, ${l.sumber ?? null}, ${source?.id ?? null}, ${l.filter ? sql.json(l.filter) : null}::jsonb,
+            ${sql.json(l.fields)}::jsonb, ${l.sumber ?? null}, ${l.skala ?? null}, ${l.crs ?? null}, ${l.tanggal ?? null}, ${source?.id ?? null}, ${l.filter ? sql.json(l.filter) : null}::jsonb,
             ${l.visible ?? false}, ${sortOrder})
     ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, category = EXCLUDED.category, style = EXCLUDED.style,
-      fields = EXCLUDED.fields, sumber = EXCLUDED.sumber, year = EXCLUDED.year, filter = EXCLUDED.filter`;
+      fields = EXCLUDED.fields, sumber = EXCLUDED.sumber, year = EXCLUDED.year, filter = EXCLUDED.filter,
+      -- Metadata: isian editor dipertahankan, seed hanya mengisi yang kosong.
+      skala = coalesce(layers.skala, EXCLUDED.skala), crs_asli = coalesce(layers.crs_asli, EXCLUDED.crs_asli),
+      tanggal_data = coalesce(layers.tanggal_data, EXCLUDED.tanggal_data)`;
 };
 
 export const seed = async (sql: Sql, admin?: { email: string; password: string }): Promise<void> => {

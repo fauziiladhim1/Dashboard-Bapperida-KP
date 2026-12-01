@@ -383,7 +383,7 @@ describe('Unggah Data: layer titik', () => {
     const d = await screen.findByRole('dialog');
     const big = new File(['PK'], 'pju.zip', { type: 'application/zip' });
     Object.defineProperty(big, 'size', { value: 3 * 1024 * 1024 });
-    await userEvent.upload(within(d).getByLabelText('File Shapefile atau GeoJSON'), big);
+    await userEvent.upload(within(d).getByLabelText('File Shapefile, GeoJSON, atau CSV'), big);
     expect(within(d).getByText(/3 MB/)).toBeInTheDocument();
     await userEvent.click(within(d).getByRole('button', { name: 'Periksa File' }));
     await waitFor(() => expect(fakeMap.addLayer).toHaveBeenCalledWith(expect.objectContaining({ type: 'circle', paint: expect.objectContaining({ 'circle-color': '#EAB308' }) })));
@@ -446,7 +446,7 @@ describe('Widget Ringkasan', () => {
 
   it('RoadOverview: jumlah & porsi dari seluruh ruas SK, termasuk belum disurvei; survei tak cocok', async () => {
     const net = [{ key: 'Baik', count: 3, lengthKm: 12, areaHa: 0, value: 11.5 }, { key: 'Belum Disurvei', count: 1, lengthKm: 4, areaHa: 0 }];
-    inRouter(<RoadOverview network={net} unmatched={2} />);
+    inRouter(<RoadOverview network={net} foot="2 baris survei tidak cocok" />);
     expect(screen.getByRole('button', { name: /^Baik375%$/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Belum Disurvei125%$/ })).toBeInTheDocument();
     expect(screen.getByTestId('seg-belum')).toBeInTheDocument();
@@ -498,23 +498,24 @@ describe('Peta: popup fitur', () => {
     expect(screen.queryByText('Nol')).not.toBeInTheDocument(); // atribut ekstra kosong
     expect(screen.queryByText('Jl. A', { selector: 'dd' })).not.toBeInTheDocument(); // nama sudah jadi judul
     expect(screen.getByText('A3')).toBeInTheDocument(); // semua atribut tampil, tanpa batas baris
-    expect(screen.getByRole('link', { name: /Google Maps/ })).toHaveAttribute('href', expect.stringContaining('query=-7.5,110.5'));
+    // Bukan titik wisata: Google Maps memakai koordinat walau fitur bernama (nama hanya untuk tempat terdaftar).
+    expect(screen.getByRole('link', { name: /Google Maps/ })).toHaveAttribute('href', expect.stringContaining(`query=${encodeURIComponent('-7.5,110.5')}`));
   });
 
   it('titik (Point & MultiPoint) memakai koordinat fitur; panjang dari geometri garis; galeri satu foto tanpa keterangan', async () => {
     const pju = LAYERS[4]!;
     const { unmount } = popup(pju, { properties: { kode: 'P1', luas_ha: 1.5, daya_watt: 100, angka: 7 }, geometry: { type: 'Point', coordinates: [110.2, -7.2] } });
-    expect(await screen.findByRole('link', { name: /Google Maps/ }, { timeout: 5000 })).toHaveAttribute('href', expect.stringContaining('query=-7.2,110.2'));
+    expect(await screen.findByRole('link', { name: /Google Maps/ }, { timeout: 5000 })).toHaveAttribute('href', expect.stringContaining('query=-7.2%2C110.2')); // tanpa nama: koordinat
     expect(screen.getByText('Luas', { selector: 'dt' })).toBeInTheDocument();
     expect(screen.getByText('1,5 ha')).toBeInTheDocument();
     expect(screen.getByText('100 W')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
     unmount();
     const b = popup(pju, { properties: {}, geometry: { type: 'MultiPoint', coordinates: [[110.3, -7.3]] } });
-    expect(await screen.findByRole('link', { name: /Google Maps/ }, { timeout: 5000 })).toHaveAttribute('href', expect.stringContaining('query=-7.3,110.3'));
+    expect(await screen.findByRole('link', { name: /Google Maps/ }, { timeout: 5000 })).toHaveAttribute('href', expect.stringContaining('query=-7.3%2C110.3'));
     b.unmount();
     const c = popup(pju, { properties: {}, geometry: { type: 'MultiPoint', coordinates: [] } });
-    expect(await screen.findByRole('link', { name: /Google Maps/ }, { timeout: 5000 })).toHaveAttribute('href', expect.stringContaining('query=-7.5,110.5'));
+    expect(await screen.findByRole('link', { name: /Google Maps/ }, { timeout: 5000 })).toHaveAttribute('href', expect.stringContaining('query=-7.5%2C110.5'));
     c.unmount();
     popup(LAYERS[1]!, { properties: { kondisi: 'Baik' }, lengthKm: 1.25, media: [{ id: 1, webp: 'a.webp', avif: 'a.avif', width: 1, height: 1, caption: null, tanggal: null, urgensi: null }] });
     expect(await screen.findByText('1,25 km', {}, { timeout: 5000 })).toBeInTheDocument();
@@ -649,7 +650,7 @@ describe('Kasus tepi lain', () => {
     renderAt('/data/pju');
     await userEvent.click(await screen.findByRole('button', { name: /Unggah Data/ }, { timeout: 5000 }));
     const d = await screen.findByRole('dialog');
-    await userEvent.upload(within(d).getByLabelText('File Shapefile atau GeoJSON'), new File(['PK'], 'a.zip', { type: 'application/zip' }));
+    await userEvent.upload(within(d).getByLabelText('File Shapefile, GeoJSON, atau CSV'), new File(['PK'], 'a.zip', { type: 'application/zip' }));
     await userEvent.click(within(d).getByRole('button', { name: 'Periksa File' }));
     await within(d).findByTestId('map');
     expect(fakeMap.addLayer).not.toHaveBeenCalled();

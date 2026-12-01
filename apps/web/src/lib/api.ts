@@ -63,8 +63,9 @@ export const endpoints = {
   dropField: (id: number, key: string) => api<Layer & { cleared: number }>(`/layers/${id}/fields/${key}`, { method: 'DELETE' }),
   deleteLayer: (id: number) => api<void>(`/layers/${id}`, { method: 'DELETE' }),
 
-  features: (slug: string, p: { page?: number; limit?: number; q?: string; kecamatan?: string; sort?: string; order?: 'asc' | 'desc' }) =>
-    api<Page<Feature>>(`/layers/${slug}/features${qs(p)}`),
+  // `signal`: React Query membatalkan permintaan lama saat kata kunci berganti, jadi hasil ketikan lama tidak menumpuk.
+  features: (slug: string, p: { page?: number; limit?: number; q?: string; kecamatan?: string; sort?: string; order?: 'asc' | 'desc' }, signal?: AbortSignal) =>
+    api<Page<Feature>>(`/layers/${slug}/features${qs(p)}`, { signal }),
   search: (q: string, layer?: string) => api<SearchResult>(`/search${qs({ q, layer })}`),
   alerts: () => api<{ count: number; items: AlertItem[] }>('/alerts'),
   decisionFunds: () => api<string[]>('/decision-funds'),
@@ -119,6 +120,8 @@ export const endpoints = {
   deleteUser: (id: number) => api<void>(`/users/${id}`, { method: 'DELETE' }),
 
   audit: (page: number, from?: string, to?: string) => api<Page<AuditRow>>(`/audit${qs({ page, limit: 20, from, to })}`),
+  /** Batalkan entri log fitur: ubah atribut → nilai lama; tambah ↔ hapus (tempat sampah). Membatalkan hasilnya = ulangi. */
+  revertChange: (logId: string) => api<{ feature?: Feature; count?: number; conflicts: string[] }>(`/features/revert/${logId}`, { method: 'POST' }),
 };
 
 export type UploadSummary = {
@@ -130,4 +133,8 @@ export type UploadSummary = {
   sample?: GeoJSON.FeatureCollection;
 };
 
-export type AuditRow = { id: string; action: string; entity: string; entityId: string | null; userName: string | null; ip: string; createdAt: string };
+export type AuditRow = { id: string; action: string; entity: string; entityId: string | null; userName: string | null; ip: string; createdAt: string;
+  /** Perubahan atribut fitur (`update`): nilai sebelum & sesudah; `revertOf` = entri yang dikembalikan. */
+  detail?: { before?: Record<string, unknown>; after?: Record<string, unknown>; revertOf?: number; ids?: unknown[] } | null;
+  /** Nama sasaran (fitur/layer/akun/KPI) & layernya; `labels` = label field layer fitur (kunci → label). */
+  target?: string | null; layer?: string | null; labels?: Record<string, string> | null };

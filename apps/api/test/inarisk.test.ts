@@ -39,6 +39,11 @@ describe('zona bahaya InaRISK', () => {
     await upsertLayer(sql, seed, 999);
     const [row] = await sql<{ sumber: string | null }[]>`SELECT sumber FROM layers WHERE slug = ${seed.slug}`;
     expect(row!.sumber).toBeNull();
+    // Metadata seed hanya mengisi yang kosong: isian editor tidak ditimpa seed berikutnya.
+    await sql`UPDATE layers SET skala = '1:50.000' WHERE slug = ${seed.slug}`;
+    await upsertLayer(sql, { ...seed, skala: '1:25.000', crs: 'EPSG:4326', tanggal: 'Mei 2025' }, 999);
+    const [meta] = await sql`SELECT skala, crs_asli, tanggal_data FROM layers WHERE slug = ${seed.slug}`;
+    expect(meta).toEqual({ skala: '1:50.000', crsAsli: 'WGS 84 (EPSG:4326)', tanggalData: 'Mei 2025' }); // CRS dari seed pertama tetap
     await sql`DELETE FROM layers WHERE slug = ${seed.slug}`;
   });
 

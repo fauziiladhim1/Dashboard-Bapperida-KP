@@ -8,6 +8,7 @@ import { Persons } from '@gravity-ui/icons';
 import { createQueryClient } from '@/app/App';
 import { Breakdown, HazardCard, HeroKpi, Kpi, LandCover, MiniMap, PolaRuang, RoadOverview, TimeSeries } from '@/features/overview/widgets';
 import { PrefsProvider } from '@/lib/prefs';
+import { CardStyleProvider } from '@/components/common/card-style';
 import type { Layer, StatRow, TimePoint } from '@/lib/types';
 import { fakeMap } from './map-mock';
 import { choose, LAYERS, mockApi, renderAt, user } from './utils';
@@ -38,48 +39,50 @@ describe('Kartu KPI', () => {
 });
 
 describe('LandCover', () => {
-  const layer = { ...LAYERS[2]!, style: { color: '#7CB342', classes: { Sawah: '#00FF00', Kebun: '#0000FF' }, labels: { Sawah: 'Sawah irigasi' }, groups: { Pertanian: ['Sawah', 'Kebun', 'Tegal', 'Ladang'] } } };
-  const rows = [row('Sawah', 400), row('Kebun', 100), row('Tegal', 50), row('Ladang', 20), row('Hutan', 200), row(null, 30), row('Kosong', 0)];
+  const p = (key: string, value: number, label = key || 'Tanpa Kelas', color = '#9CA3AF') => ({ key, label, value, color });
+  const parts = [p('Sawah', 400, 'Sawah irigasi', '#00FF00'), p('Kebun', 100), p('Tegal', 50), p('Ladang', 20), p('Hutan', 200), p('Rawa', 10), p('', 30), p('Kosong', 0)];
 
-  it('kelompok terurut, kelas >3 diringkas, tanpa kelas & di luar kelompok; arahkan = porsi kelompok', () => {
-    const { container } = wrap(<LandCover rows={rows} layer={layer} total={800} />);
-    // Baris tabel legenda (tanpa baris judul kolom).
-    const items = screen.getAllByRole('row').slice(1, -1); // tanpa baris Total
-    expect(items.map((li) => li.querySelector('[title]')!.textContent)).toEqual(['Pertanian', 'Lainnya', 'Tanpa Kelas']);
-    expect(items[0]).toHaveTextContent('Sawah irigasi 50%');
-    expect(items[0]).toHaveTextContent('+1 kelas lain');
-    // Warna kelompok = warna kelas terluasnya.
+  it('5 kelas terluas dari field, sisanya Lainnya (rincian di title), tanpa kelas; arahkan = porsi kelas', () => {
+    const { container } = wrap(<LandCover parts={parts} head="Tutupan Lahan" total={810} sub="keterangan" />);
+    const items = screen.getAllByRole('row').slice(1, -1); // tanpa judul kolom & Total
+    expect(items.map((r) => r.querySelector('th')!.textContent)).toEqual(['Sawah irigasi', 'Hutan', 'Kebun', 'Tegal', 'Ladang', 'Lainnya (1)', 'Tanpa Kelas']);
+    expect(items[0]).toHaveTextContent('49%');
+    expect(items[5]).toHaveAttribute('title', 'Rawa 1%');
     expect(items[0]!.querySelector('[aria-hidden]')).toHaveStyle({ backgroundColor: '#00FF00' });
+    expect(screen.getByText('keterangan').tagName).toBe('CAPTION');
 
-    // Tengah donut (induk <svg>) = porsi + nama kelompok yang diarahkan.
+    // Tengah donut (induk <svg>) = porsi + nama kelas yang diarahkan.
     const center = () => within(container.querySelector('svg')!.parentElement!);
     fireEvent.mouseEnter(items[1]!);
-    expect(center().getByText(/^Lainnya, /)).toBeInTheDocument();
+    expect(center().getByText(/^Hutan, /)).toBeInTheDocument();
     expect(center().getByText('25%')).toBeInTheDocument();
     expect(items[0]).toHaveClass('opacity-35');
     fireEvent.mouseEnter(container.querySelector('circle')!);
-    expect(center().getByText(/^Pertanian, /)).toBeInTheDocument();
+    expect(center().getByText(/^Sawah irigasi, /)).toBeInTheDocument();
     fireEvent.mouseLeave(container.firstElementChild!);
-    expect(center().queryByText(/^Pertanian, /)).not.toBeInTheDocument();
+    expect(center().queryByText(/^Sawah irigasi, /)).not.toBeInTheDocument();
   });
 
-  it('tanpa layer memakai warna netral; total 0 atau tanpa baris = tidak digambar', () => {
-    const { container, rerender } = wrap(<LandCover rows={[row('X', 10)]} total={10} />);
+  it('judul kolom = label field; satuan & teks tengah ikut KPI; total 0 = tidak digambar', () => {
+    const { container, rerender } = wrap(<LandCover parts={[p('X', 10)]} head="Jenis" total={10} format={(n) => `${n} titik`} center="Total" />);
     expect(container.querySelector('circle')).toHaveAttribute('stroke', '#9CA3AF');
-    rerender(<QueryClientProvider client={createQueryClient()}><PrefsProvider><MemoryRouter><LandCover rows={[row('X', 10)]} total={0} /></MemoryRouter></PrefsProvider></QueryClientProvider>);
+    expect(screen.getByRole('columnheader', { name: 'Jenis' })).toBeInTheDocument();
+    expect(screen.getAllByText('10 titik').length).toBeGreaterThan(0);
+    expect(screen.getByText('Total', { selector: 'span' })).toBeInTheDocument();
+    rerender(<QueryClientProvider client={createQueryClient()}><PrefsProvider><MemoryRouter><LandCover parts={[p('X', 10)]} head="Jenis" total={0} /></MemoryRouter></PrefsProvider></QueryClientProvider>);
     expect(container.querySelector('circle')).toBeNull();
   });
 });
 
 describe('PolaRuang', () => {
-  const rows = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((k, i) => row(k, [5000, 3000, 900, 500, 300, 200, 50, 20][i]!));
+  const rows = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((k, i) => ({ key: k, label: k, value: [5000, 3000, 900, 500, 300, 200, 50, 20][i]!, color: '#9CA3AF' }));
 
   it('arahkan/fokus kotak = angka utama ikut kelas; sisa = "Lainnya" (warna token); tanpa layer = warna netral', () => {
-    wrap(<PolaRuang rows={rows} />);
+    wrap(<PolaRuang parts={rows} />);
     const list = screen.getByRole('list', { name: 'Rencana Pola Ruang' });
     const tiles = within(list).getAllByRole('listitem');
-    expect(tiles).toHaveLength(8); // 7 kelas + Lainnya
-    expect(tiles.at(-1)).toHaveAttribute('title', expect.stringMatching(/^Lainnya: /));
+    expect(tiles).toHaveLength(6); // 5 kelas + Lainnya
+    expect(tiles.at(-1)).toHaveAttribute('title', expect.stringMatching(/^Lainnya \(3\): /));
     expect(tiles.at(-1)!.firstElementChild).toHaveStyle({ color: 'var(--heading)' });
     expect(tiles[0]!.firstElementChild).toHaveStyle({ backgroundColor: '#9CA3AF' });
     fireEvent.mouseEnter(tiles[1]!);
@@ -91,15 +94,16 @@ describe('PolaRuang', () => {
     expect(screen.queryByText(/^C, /)).not.toBeInTheDocument();
   });
 
-  it('layar sempit: 5 kelas + Lainnya, ikut berubah saat jendela diubah', () => {
+  it('layar sempit: wadah lebih tinggi, ikut berubah saat jendela diubah; tetap 5 kelas + Lainnya', () => {
     let change = () => undefined as void;
     const q = { matches: true, addEventListener: (_: string, fn: () => void) => { change = fn; }, removeEventListener: vi.fn() };
     const spy = vi.spyOn(window, 'matchMedia').mockReturnValue(q as never);
-    const { unmount } = wrap(<PolaRuang rows={rows} />);
+    const { unmount } = wrap(<PolaRuang parts={rows} />);
     expect(within(screen.getByRole('list', { name: 'Rencana Pola Ruang' })).getAllByRole('listitem')).toHaveLength(6);
     q.matches = false;
+    expect(screen.getByRole('list', { name: 'Rencana Pola Ruang' })).toHaveStyle({ aspectRatio: '100 / 90' });
     act(() => change());
-    expect(within(screen.getByRole('list', { name: 'Rencana Pola Ruang' })).getAllByRole('listitem')).toHaveLength(8);
+    expect(screen.getByRole('list', { name: 'Rencana Pola Ruang' })).toHaveStyle({ aspectRatio: '100 / 30' });
     unmount();
     expect(q.removeEventListener).toHaveBeenCalled();
     spy.mockRestore();
@@ -109,7 +113,7 @@ describe('PolaRuang', () => {
 describe('HazardCard & RoadOverview', () => {
   it('klik baris (bukan tombol) memilih jenis; sumber + tanggal ambil tampil', async () => {
     const layer = { ...LAYERS[5]!, sumber: 'InaRISK BNPB' } as Layer;
-    wrap(<HazardCard rows={[row('Banjir', 300), row('Longsor', 100)]} totalHa={1000} layer={layer} />);
+    wrap(<HazardCard rows={[row('Banjir', 300), row('Longsor', 100)]} totalHa={1000} foot={`Sumber: ${layer.sumber}, diambil 20 Nov 2026.`} />);
     await userEvent.click(screen.getByRole('button', { name: 'Longsor' }).closest('li')!.querySelector('.text-right')!);
     expect(screen.getByRole('button', { name: 'Longsor' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText(/InaRISK BNPB/)).toBeInTheDocument();
@@ -245,6 +249,16 @@ describe('TimeSeries: topik PJU, layer, wilayah; sorot & tooltip', () => {
     expect(legend().map((li) => li.textContent)).toEqual(['LED', 'Sodium']);
   });
 
+  it('templat: topik tersimpan jadi topik awal, grafik saja; ganti topik memanggil onTopic', async () => {
+    const onTopic = vi.fn();
+    const p = (tahun: number) => ({ tahun, miskin: 100 + tahun, jalanKm: 50, jalanRusakKm: 5 });
+    wrap(<CardStyleProvider value={{ topic: 'jalan', arrange: 'stack' }}><TimeSeries points={[p(2024), p(2025), p(2026)]} onTopic={onTopic} /></CardStyleProvider>);
+    expect(screen.getByRole('button', { name: /Analisis/ })).toHaveTextContent('Ruas Jalan');
+    expect(document.querySelector('[aria-live]')).toBeNull(); // templat "Grafik saja": tanpa angka perubahan
+    await choose(/Analisis/, 'Kemiskinan');
+    expect(onTopic).toHaveBeenCalledWith('kemiskinan');
+  });
+
   it('per wilayah: tooltip per tahun; galat dengan coba lagi; memuat', async () => {
     sized();
     const retry = vi.fn();
@@ -305,7 +319,7 @@ describe('Ringkasan: kemiskinan per wilayah, pembanding survei & layer', () => {
     expect(await screen.findByText('Sentolo', {}, { timeout: 10000 })).toBeInTheDocument();
     expect(screen.getByText(/-500 jiwa \(-\d+%\) dibanding 2025/)).toBeInTheDocument();
     expect(screen.getAllByText(/2024/).length).toBeGreaterThan(0);
-    const road = screen.getByRole('link', { name: 'Jalan Kabupaten Rusak Berat' }).closest<HTMLElement>('.card')!;
+    const road = (await screen.findByRole('link', { name: 'Jalan Kabupaten Rusak Berat' })).closest<HTMLElement>('.card')!;
     expect(within(road).getByRole('button', { name: /^Rusak Berat360%$/ })).toBeInTheDocument();
     expect(within(road).getByText('1,6 km')).toBeInTheDocument();
     expect(await within(road).findByText(/\+0,6 km dibanding 2024/)).toBeInTheDocument();
