@@ -13,9 +13,10 @@ import { createDb, type Sql } from './client.js';
 import { KECAMATAN_EXPR } from '../modules/features.js';
 import { LAYERS, upsertLayer } from './seed.js';
 
-const BASE = 'https://gis.bnpb.go.id/server/rest/services/inarisk';
+export const INARISK_BASE = 'https://gis.bnpb.go.id/server/rest/services/inarisk';
+const BASE = INARISK_BASE;
 /** Label = opsi `jenis_bahaya` di seed (sama dengan HAZARDS web). */
-const HAZARDS = [
+export const HAZARDS = [
   ['Banjir', 'layer_bahaya_banjir'], ['Tanah Longsor', 'layer_bahaya_tanah_longsor'], ['Gempa Bumi', 'layer_bahaya_gempabumi'],
   ['Tsunami', 'layer_bahaya_tsunami'], ['Gelombang Ekstrem & Abrasi', 'layer_bahaya_gelombang_ekstrim_dan_abrasi'],
   ['Kekeringan', 'layer_bahaya_kekeringan'], ['Cuaca Ekstrem', 'layer_bahaya_cuaca_ekstrim'], ['Likuefaksi', 'layer_bahaya_likuefaksi'],

@@ -8,7 +8,7 @@ import { Link, useNavigate } from 'react-router';
 import type { MapGeoJSONFeature } from 'maplibre-gl';
 import { MapHover, type Hover } from '@/components/map/MapHover';
 import { HoverTip } from '@/components/map/MapOverlays';
-import { Area, Bar, CartesianGrid, Cell, ComposedChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, Bar, CartesianGrid, Cell, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { loadMapLibre, Map, MapControls } from '@/components/ui/map';
 import { VectorLayers } from '@/components/map/VectorLayers';
 import { AnimatedNumber, EASE } from '@/components/common/motion';
@@ -51,7 +51,7 @@ export const kmLabel = (v: unknown) => `${fmt(Number(v))} km`;
 type KpiProps = {
   icon: ComponentType<SVGProps<SVGSVGElement>>; label: string;
   /** `null` = tidak ada data (bukan nol): tampil "—" dan teks "belum ada data". */
-  value: number | null; format: (n: number) => string; sub?: string; loading?: boolean;
+  value: number | null; format: (n: number) => string; sub?: string; empty?: string; loading?: boolean;
   /** Angka utama berarti peringatan (mis. ruas rusak berat): merah, sama dengan Headline tone="bad". */
   tone?: 'bad';
   /** Perubahan dibanding periode sebelumnya; `bad` = naik itu buruk (merah). */
@@ -70,7 +70,7 @@ type KpiProps = {
  * Angka utama KPI + baris pembanding/keterangan. Kartu biasa 34px tanpa margin atas (jarak dari header diatur `gap`
  * kartu); `big` = ukuran kartu hero (penduduk miskin), dengan margin atas sendiri.
  */
-export function KpiFigure({ value, format, sub, delta, loading, tone, big }: Omit<KpiProps, 'icon' | 'label' | 'children' | 'to' | 'wide' | 'bare' | 'foot'> & { big?: boolean }) {
+export function KpiFigure({ value, format, sub, empty, delta, loading, tone, big }: Omit<KpiProps, 'icon' | 'label' | 'children' | 'to' | 'wide' | 'bare' | 'foot'> & { big?: boolean }) {
   const { t } = usePrefs();
   const Arrow = delta?.up ? ArrowUp : ArrowDown;
   const SIZE = big ? 'mt-2 text-[44px] sm:text-[56px]' : 'text-[34px]';
@@ -87,7 +87,7 @@ export function KpiFigure({ value, format, sub, delta, loading, tone, big }: Omi
       ) : (
         <AnimatedNumber value={value} format={format} className={cn('font-heading block leading-none font-medium tracking-[-0.03em] tabular-nums', SIZE, tone === 'bad' && value > 0 ? 'text-danger' : 'text-heading')} />
       )}
-      {!loading && (value === null ? <p className="mt-2 text-xs text-muted">{t('ov.noData')}</p> : (
+      {!loading && (value === null ? <p className="mt-2 text-xs text-muted">{empty ?? t('ov.noData')}</p> : (
         // Baris pembanding selalu setinggi satu baris (kosong pun), agar legenda di bawahnya sejajar antar kartu sebaris.
         <div className="mt-3 flex min-h-[1lh] flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
           {delta && (
@@ -617,9 +617,11 @@ const YEAR_COLORS = ['#C9B79C', '#C98A2B', POOR_COLOR];
  * Kemiskinan per wilayah: semua wilayah (baris) x tahun berdata (batang), urut jiwa miskin tahun terakhir.
  * Angka utama = berapa wilayah naik antara dua tahun sebanding terakhir.
  */
-function AreaBars({ data, keys, years, odd, unitOf }: {
+function AreaBars({ data, keys, years, odd, unitOf, xLabel }: {
   data: { tahun: number; miskinWilayah: Record<string, number | null> }[]; keys: string[]; years: Series[];
   odd: Set<number>; unitOf: (u: Unit, v: number) => string;
+  /** Label sumbu X (satuan nilai, mis. "jiwa"). */
+  xLabel: string;
 }) {
   const { t } = usePrefs();
   const at = (y: number, w: string) => data.find((p) => p.tahun === y)?.miskinWilayah[w] ?? null;
@@ -637,16 +639,17 @@ function AreaBars({ data, keys, years, odd, unitOf }: {
           format={(n) => t('ov.areaUp', { n: fmt(n), total: fmt(names.length) })} sub={t('ov.areaUpSub', { dari: cmp[0]!, sampai: cmp[1]! })} /></div>
       )}
       {/* Tinggi mengikuti jumlah wilayah agar semua nama terbaca (12 kecamatan = ±400 px). */}
-      <div style={{ height: names.length * 30 + 40 }}>
+      <div style={{ height: names.length * 30 + 60 }}>
         <ResponsiveContainer initialDimension={{ width: 1, height: 1 }}>
           <ComposedChart data={rows} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }} barGap={1} barCategoryGap="22%">
-            <CartesianGrid horizontal={false} stroke="var(--separator)" />
-            <XAxis type="number" tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => fmtCompact(v)} />
+            <CartesianGrid horizontal={false} stroke="var(--separator)" strokeDasharray="4 4" />
+            <XAxis type="number" tickLine={false} axisLine={false} tick={tick} tickFormatter={(v: number) => fmtCompact(v)} height={40}
+              label={{ value: xLabel, position: 'insideBottom', offset: 0, fill: 'var(--muted)', fontSize: 12 }} />
             <YAxis type="category" dataKey="wilayah" tickLine={false} axisLine={false} tick={tick} width={104} interval={0} />
             <Tooltip content={<TrendTip series={years} unitOf={unitOf} />} cursor={{ fill: 'var(--default)', fillOpacity: 0.5 }} />
             {years.map((s) => (odd.has(Number(s.label))
-              ? <Bar key={s.key} dataKey={s.key} name={s.label} fill="var(--surface)" stroke={s.color} strokeWidth={1.5} strokeDasharray="3 2" radius={[0, 3, 3, 0]} maxBarSize={10} />
-              : <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={[0, 3, 3, 0]} maxBarSize={10} animationDuration={300} />))}
+              ? <Bar key={s.key} dataKey={s.key} name={s.label} fill="var(--surface)" stroke={s.color} strokeWidth={1.5} strokeDasharray="3 2" radius={999} maxBarSize={10} />
+              : <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={999} maxBarSize={10} animationDuration={300} />))}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
@@ -670,6 +673,8 @@ export function TimeSeries({ points, loading, retry, onTopic }: { points: TimePo
   // panorama = grafik lebih tinggi). Dari context kartu, jadi pratinjau dialog edit ikut pilihan draf.
   const { topic: saved, arrange = 'auto' } = useCardStyle();
   const [hot, setHot] = useState<string | null>(null);
+  // Batang aktif (diarahkan) = isian penuh; lainnya arsir. Bawaan = tahun berdata terakhir.
+  const [act, setAct] = useState<number | null>(null);
   // 0 pada tahun tanpa survei = tidak ada data, bukan nol: jadikan null agar garis tidak jatuh palsu ke 0.
   // Sebaran kemiskinan: 0 kalurahan itu nilai sah, jadi hanya tahun tanpa data kemiskinan yang null.
   const nullZero = (o?: Record<string, number>) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, v || null]));
@@ -766,11 +771,17 @@ export function TimeSeries({ points, loading, retry, onTopic }: { points: TimePo
   const yearSeries: Series[] = areaYears.map((y, i) => ({ key: `y${y}`, label: String(y), unit: 'jiwa', chart: 'bar', shape: 'square', badUp: true,
     color: YEAR_COLORS[YEAR_COLORS.length - areaYears.length + i] ?? YEAR_COLORS[0]! }));
   const legend = cur.id === 'wilayah' ? yearSeries : series;
+  const activeIdx = act ?? data.findLastIndex(has);
+  const hatchId = (k: string) => `hatch-${k.replace(/\W/g, '')}`;
+  // Garis rata-rata putus-putus: hanya batang satu seri (bukan tumpuk), dari tahun berdata yang sebanding.
+  const avgVals = bars && cur.chart !== 'stack' && series.length === 1
+    ? data.filter((p) => val(p, series[0]!.key) != null && !odd[series[0]!.key]?.has(p.tahun)).map((p) => val(p, series[0]!.key)!) : [];
+  const avg = avgVals.length >= 2 ? avgVals.reduce((a, b) => a + b, 0) / avgVals.length : null;
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <Select aria-label={t('ov.analysis')} selectedKey={cur.id} onSelectionChange={(k) => { if (k === null) return; setTopic(k as Topic); onTopic?.(String(k)); }} className="w-full sm:w-auto">
+        <Select aria-label={t('ov.analysis')} selectedKey={cur.id} onSelectionChange={(k) => { setTopic(k as Topic); onTopic?.(String(k)); }} className="w-full sm:w-auto">
           <Select.Trigger className="min-h-10 gap-2 whitespace-nowrap bg-surface text-sm text-heading">
             <span className="shrink-0 text-muted">{t('ov.analysis')}</span>
             <Select.Value className="min-w-0 truncate font-medium" />
@@ -802,7 +813,7 @@ export function TimeSeries({ points, loading, retry, onTopic }: { points: TimePo
           <div className="h-60 rounded bg-default sm:h-[17rem] lg:h-[19rem]" />
         </div>
       ) : retry ? <Empty retry={retry} /> : !hasData ? <Empty /> : cur.id === 'wilayah' ? (
-        <AreaBars data={data} keys={series.map((s) => s.key)} years={yearSeries} odd={odd[series[0]!.key]!} unitOf={unitOf} />
+        <AreaBars data={data} keys={series.map((s) => s.key)} years={yearSeries} odd={odd[series[0]!.key]!} unitOf={unitOf} xLabel={unitShort[cur.unit]} />
       ) : (
         <div className="flex flex-col gap-4">
           {arrange === 'stack' ? null : flow && from && to ? (
@@ -814,12 +825,12 @@ export function TimeSeries({ points, loading, retry, onTopic }: { points: TimePo
               sub={t('ov.trendKpiSub', { seri: lead.label, dari: from!.tahun, sampai: to!.tahun, pct: fromV ? `${signed(Math.round((diff / fromV) * 100))}%` : '—' })} /></div>
           )}
           <div>
-          {/* Satuan sumbu kiri; legenda seri ada di baris pemilih topik. */}
-          <p className="mb-1 text-xs text-muted">{unitShort[cur.unit]}</p>
           <div className={arrange === 'panorama' ? 'h-72 lg:h-96' : 'h-56 lg:h-64'}>
             {/* Topik selalu punya minimal satu seri (kemiskinan selalu ada). */}
             <ResponsiveContainer initialDimension={{ width: 1, height: 1 }}>
-                <ComposedChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }} onMouseLeave={() => setHot(null)} barGap={2} barCategoryGap="20%">
+                <ComposedChart data={data} margin={{ top: 8, right: 16, left: 4, bottom: 0 }} barGap={4} barCategoryGap="24%"
+                  onMouseMove={(st: { activeTooltipIndex?: unknown }) => { const i = Number(st.activeTooltipIndex); if (Number.isInteger(i) && i >= 0) setAct(i); }}
+                  onMouseLeave={() => { setHot(null); setAct(null); }}>
                   <defs>
                     {series.map((s) => (
                       <linearGradient key={s.key} id={`fill-${s.key.replace(/\W/g, '')}`} x1="0" y1="0" x2="0" y2="1">
@@ -827,20 +838,35 @@ export function TimeSeries({ points, loading, retry, onTopic }: { points: TimePo
                         <stop offset="100%" stopColor={s.color} stopOpacity={0} />
                       </linearGradient>
                     ))}
+                    {/* Arsir diagonal untuk batang tak aktif (warna seri tipis + garis miring). */}
+                    {bars && series.map((s) => (
+                      <pattern key={s.key} id={hatchId(s.key)} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                        <rect width="6" height="6" fill={s.color} fillOpacity={0.14} />
+                        <line x1="0" y1="0" x2="0" y2="6" stroke={s.color} strokeWidth="2.5" strokeOpacity={0.45} />
+                      </pattern>
+                    ))}
                   </defs>
-                  <CartesianGrid vertical={false} stroke="var(--separator)" />
-                  <XAxis dataKey="tahun" tickLine={false} axisLine={false} tick={tick} interval="preserveStartEnd" minTickGap={24} padding={bars ? undefined : { left: 16, right: 16 }} tickMargin={8} />
-                  <YAxis tickLine={false} axisLine={false} tick={tick} width={48} domain={[0, 'auto']} tickFormatter={(v: number) => fmtCompact(v)} />
+                  <CartesianGrid vertical={false} stroke="var(--separator)" strokeDasharray="4 4" />
+                  {/* Label sumbu: X = tahun, Y = satuan topik aktif (jiwa, km, titik, W, fitur). */}
+                  <XAxis dataKey="tahun" tickLine={false} axisLine={false} tick={tick} interval="preserveStartEnd" minTickGap={24} padding={bars ? undefined : { left: 16, right: 16 }} tickMargin={8}
+                    height={44} label={{ value: t('ov.axisYear'), position: 'insideBottom', offset: 0, fill: 'var(--muted)', fontSize: 12 }} />
+                  <YAxis tickLine={false} axisLine={false} tick={tick} width={64} domain={[0, 'auto']} tickFormatter={(v: number) => fmtCompact(v)}
+                    label={{ value: unitShort[cur.unit], angle: -90, position: 'insideLeft', offset: 4, fill: 'var(--muted)', fontSize: 12, style: { textAnchor: 'middle' } }} />
                   <Tooltip offset={20} content={<TrendTip series={series} unitOf={unitOf} prevOf={prevOf} total={cur.chart === 'stack' ? t('ov.total') : undefined} />}
                     cursor={bars ? { fill: 'var(--default)', fillOpacity: 0.5 } : { stroke: 'var(--border)', strokeWidth: 1 }} />
+                  {avg !== null && (
+                    <ReferenceLine y={avg} stroke="var(--muted)" strokeDasharray="5 5" strokeOpacity={0.7} ifOverflow="extendDomain"
+                      label={{ value: t('ov.avg', { v: fmtCompact(avg) }), position: 'insideTopRight', fill: 'var(--muted)', fontSize: 11 }} />
+                  )}
                   {bars ? series.map((s, i) => (
                     // Batang: arus per tahun dan data sedikit tahun (kemiskinan 3 tahun); garis menyiratkan nilai antartahun yang tidak ada.
-                    <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} fillOpacity={fade(s.key)} maxBarSize={cur.chart === 'stack' ? 28 : 36}
-                      stackId={cur.chart === 'stack' ? 'pju' : undefined} radius={cur.chart !== 'stack' || i === series.length - 1 ? [3, 3, 0, 0] : 0}
-                      animationDuration={300} animationEasing="ease-out" onMouseEnter={() => setHot(s.key)}>
-                      {data.map((p) => (odd[s.key]?.has(p.tahun)
+                    // Kapsul (radius penuh, dibatasi setengah lebar oleh Recharts); tumpuk = hanya ujung atas yang membulat.
+                    <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} fillOpacity={fade(s.key)} maxBarSize={cur.chart === 'stack' ? 28 : 40}
+                      stackId={cur.chart === 'stack' ? 'pju' : undefined} radius={cur.chart !== 'stack' ? 999 : i === series.length - 1 ? [999, 999, 0, 0] : 0}
+                      animationDuration={400} animationEasing="ease-out" onMouseEnter={() => setHot(s.key)}>
+                      {data.map((p, j) => (odd[s.key]?.has(p.tahun)
                         ? <Cell key={p.tahun} fill="var(--surface)" stroke={s.color} strokeWidth={1.5} strokeDasharray="3 2" />
-                        : <Cell key={p.tahun} />))}
+                        : <Cell key={p.tahun} fill={j === activeIdx ? s.color : `url(#${hatchId(s.key)})`} />))}
                     </Bar>
                   )) : series.map((s) => (
                     <Area key={s.key} dataKey={s.key} name={s.label} type={cur.id === 'pjuTotal' ? 'stepAfter' : 'linear'} stroke={s.color} strokeWidth={hot === s.key ? 3 : 2.25}
@@ -1058,7 +1084,8 @@ export function PolaTreemap({ parts, total, label, sub, format = haLabel, short 
       <ul aria-label={label} className="relative -m-[3px] [&:has(>li:hover)>li:not(:hover)]:opacity-60" style={{ aspectRatio: `100 / ${h}` }} onMouseLeave={() => setHot(null)}>
         {tiles.map((r, i) => {
           const share = pct(r.v, total);
-          const figure = r.w > 14 && r.h > h * 0.4;
+          // Angka tampil bila kotak cukup lega (desktop ±110 px lebar; seluler ambang lebih ketat): "Lainnya" & kotak pendek pun berangka.
+          const figure = r.w > (narrow ? 20 : 9) && r.h > h * 0.25;
           return (
             <m.li key={r.key} className="absolute p-[3px] transition-opacity" title={`${r.label}: ${format(r.v)} (${share}%)`}
               tabIndex={0} onMouseEnter={() => setHot(r.key)} onFocus={() => setHot(r.key)} onBlur={() => setHot(null)}

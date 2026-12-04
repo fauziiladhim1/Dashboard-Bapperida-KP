@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,8 @@ describe('CardStyleDialog: templat kartu bawaan', () => {
     </MemoryRouter></PrefsProvider></QueryClientProvider>);
     expect(screen.getByRole('radio', { name: 'Otomatis' })).toHaveAttribute('aria-checked', 'true');
     await userEvent.click(screen.getByRole('radio', { name: 'Ruas Jalan' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Grafik saja' }));
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Penempatan' })).getByRole('radio', { name: 'Bawaan' })); // pilihan pertama = bawaan
     await userEvent.click(screen.getByRole('radio', { name: 'Grafik saja' }));
     await userEvent.click(screen.getByRole('button', { name: 'Simpan' }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ topic: 'jalan', arrange: 'stack' }));

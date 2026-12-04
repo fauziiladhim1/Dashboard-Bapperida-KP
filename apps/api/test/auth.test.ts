@@ -89,7 +89,7 @@ describe('auth', () => {
     const { agent, email } = await loginAs('viewer');
     const upd = await agent.patch(`${API}/auth/me`).send({ name: 'Nama Baru' }).expect(200);
     expect(upd.body.user).toEqual({ id: expect.any(Number), name: 'Nama Baru', email, role: 'viewer' });
-    expect((await agent.get(`${API}/auth/me`).expect(200)).body.user).toMatchObject({ name: 'Nama Baru', passwordManaged: false });
+    expect((await agent.get(`${API}/auth/me`).expect(200)).body.user).toMatchObject({ name: 'Nama Baru' });
     await agent.patch(`${API}/auth/me`).send({ newPassword: 'Sandi#Baru-2026' }).expect(400);
     await agent.patch(`${API}/auth/me`).send({ currentPassword: 'salah', newPassword: 'Sandi#Baru-2026' }).expect(400);
     await agent.patch(`${API}/auth/me`).send({ role: 'superadmin' }).expect(200);
@@ -111,16 +111,13 @@ describe('auth', () => {
     }
   });
 
-  it('akun SEED_ADMIN_EMAIL: password dikelola .env, tak bisa diganti dari aplikasi', async () => {
-    // Peran viewer: yang menentukan adalah email; superadmin di sini membuat seed (layers.test) melewati pembuatan admin.
+  it('akun SEED_ADMIN_EMAIL: .env hanya password awal, bisa diganti dari aplikasi dan tersimpan di DB', async () => {
     const user = await createUser();
-    const managed = createApp({ sql, env: { ...env, SEED_ADMIN_EMAIL: user.email, SEED_ADMIN_PASSWORD: PASSWORD }, log: () => undefined });
-    const agent = request.agent(managed);
+    const app = createApp({ sql, env: { ...env, SEED_ADMIN_EMAIL: user.email, SEED_ADMIN_PASSWORD: PASSWORD }, log: () => undefined });
+    const agent = request.agent(app);
     await agent.post(`${API}/auth/login`).send({ email: user.email, password: PASSWORD }).expect(200);
-    expect((await agent.get(`${API}/auth/me`).expect(200)).body.user.passwordManaged).toBe(true);
-    const res = await agent.patch(`${API}/auth/me`).send({ currentPassword: PASSWORD, newPassword: 'Sandi#Baru-2026' }).expect(400);
-    expect(res.body.error).toMatch(/SEED_ADMIN_PASSWORD/);
-    await agent.patch(`${API}/auth/me`).send({ name: 'Admin Baru' }).expect(200); // profil tetap bisa diubah
+    await agent.patch(`${API}/auth/me`).send({ currentPassword: PASSWORD, newPassword: 'Sandi#Baru-2026' }).expect(200);
+    await request(createApp({ sql, env, log: () => undefined })).post(`${API}/auth/login`).send({ email: user.email, password: 'Sandi#Baru-2026' }).expect(200);
   });
 
   it('syncAdminPassword menulis hash hanya bila berbeda (restart tak mencabut sesi)', async () => {

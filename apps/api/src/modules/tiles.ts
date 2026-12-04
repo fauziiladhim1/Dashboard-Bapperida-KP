@@ -23,7 +23,6 @@ export const tilesRouter = (sql: Sql): Router =>
     if (x >= 2 ** zoom || y >= 2 ** zoom) throw new HttpError(400, 'Koordinat tile tidak valid');
     const layer = await getLayer(sql, req.params.slug);
     const kecamatan = z.string().max(80).optional().parse(req.query.kecamatan);
-    // Ruas SK: kelas kondisi dari survei terakhir <= tahun global (lihat ruas_props).
     const tahun = z.coerce.number().int().min(2000).max(2100).optional().parse(req.query.tahun);
     const [row] = await sql<{ tile: Buffer }[]>`
       WITH bounds AS (SELECT ST_TileEnvelope(${zoom}, ${x}, ${y}) AS env),

@@ -174,7 +174,7 @@ function PasswordField({ isLogin, confirm, value, onChange }: { isLogin: boolean
 }
 
 /** Checklist langsung saat mengetik: kisi 2×2 berkolom sama lebar, rata kiri, menggantikan teks petunjuk statis. */
-function PasswordRules({ value }: { value: string }) {
+export function PasswordRules({ value }: { value: string }) {
   const t = useT();
   return (
     <ul aria-label={t('auth.passwordHint')} className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">

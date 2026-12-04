@@ -22,12 +22,14 @@ describe('Kartu KPI', () => {
     const { unmount } = wrap(<>
       <Kpi icon={Persons} label="A" value={5} format={String}><p>rincian-a</p></Kpi>
       <Kpi icon={Persons} label="B" value={null} format={String}><p>rincian-b</p></Kpi>
+      <Kpi icon={Persons} label="B2" value={null} format={String} empty="kosong-di-kecamatan" />
       <HeroKpi icon={Persons} label="C" value={3} format={String} extra={<p>extra-c</p>} />
       <HeroKpi icon={Persons} label="D" value={3} format={String} loading extra={<p>extra-d</p>} />
       <HeroKpi icon={Persons} label="E" value={null} format={String} extra={<p>extra-e</p>} />
       <Breakdown items={[{ key: 'k1', label: 'Satu', value: 2, color: '#000' }, { key: 'k2', label: 'Dua', value: 1, color: '#111' }]} total={3} highlight="k1" />
     </>);
     expect(screen.getByText('rincian-a')).toBeInTheDocument();
+    expect(screen.getByText('kosong-di-kecamatan')).toBeInTheDocument();
     expect(screen.queryByText('rincian-b')).not.toBeInTheDocument();
     expect(screen.getByText('extra-c')).toBeInTheDocument();
     expect(screen.queryByText('extra-d')).not.toBeInTheDocument();

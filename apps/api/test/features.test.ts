@@ -41,9 +41,10 @@ describe('features CRUD', () => {
     expect(got.body.lengthKm).toBeGreaterThan(0);
     expect(got.body.areaHa).toBeNull();
 
-    // Kondisi tidak bisa diisi tangan: selalu dari tabel survei (ruas tanpa survei = Belum Disurvei).
+    // Kondisi ruas = atribut biasa (migrasi 042): diisi langsung, nilai di luar opsi ditolak.
     const upd = await editor.patch(`${API}/features/${id}`).send({ properties: { kondisi: 'Rusak Berat', panjang_km: 7 } }).expect(200);
-    expect(upd.body.properties).toMatchObject({ nama_ruas: 'Jl. Wates', kondisi: 'Belum Disurvei', panjang_km: 7 });
+    expect(upd.body.properties).toMatchObject({ nama_ruas: 'Jl. Wates', kondisi: 'Rusak Berat', panjang_km: 7 });
+    await editor.patch(`${API}/features/${id}`).send({ properties: { kondisi: 'Hancur' } }).expect(400);
     const geo = await editor.patch(`${API}/features/${id}`).send({ geometry: { type: 'LineString', coordinates: [[110.12, -7.86], [110.15, -7.86]] } }).expect(200);
     expect(geo.body.geometry.coordinates[0][0]).toEqual([110.12, -7.86]);
     // Versi terbaru diterima; versi lama (editor lain sudah menyimpan) ditolak 409 tanpa mengubah data.
@@ -235,6 +236,10 @@ describe('tiles & stats', () => {
     expect(byKec.body).toEqual([expect.objectContaining({ kecamatan: 'Wates', key: 'Sawah Irigasi', count: 1 })]);
     const noClass = await viewer.get(`${API}/stats/layers/batas-administrasi/kecamatan`).expect(200);
     expect(noClass.body[0]).toMatchObject({ kecamatan: 'Wates', key: null });
+    // where + eq per kecamatan: jalur potong (kawasan-pertanian) dan jalur properti kecamatan (batas-administrasi).
+    expect((await viewer.get(`${API}/stats/layers/kawasan-pertanian/kecamatan?where=kelas&eq=Tidak Ada`).expect(200)).body).toEqual([]);
+    expect((await viewer.get(`${API}/stats/layers/kawasan-pertanian/kecamatan?where=kelas&eq=Sawah Irigasi`).expect(200)).body).toHaveLength(1);
+    expect((await viewer.get(`${API}/stats/layers/batas-administrasi/kecamatan?where=kecamatan&eq=Sentolo`).expect(200)).body).toEqual([]);
 
     const fit = await viewer.get(`${API}/stats/layers/penggunaan-lahan?by=kesesuaian`).expect(200);
     expect(fit.body.map((r: { key: string }) => r.key).sort()).toEqual(['Sesuai', 'Tidak Sesuai']);
@@ -243,7 +248,8 @@ describe('tiles & stats', () => {
   });
 
   it('ruas jalan (filter kecamatan & tahun), layer penduduk miskin (atribut tahun), deret waktu', async () => {
-    await sql`INSERT INTO ruas_jalan (kecamatan, wilayah, tahun, ruas, baik, rusak_berat) VALUES ('Kalibawang', 'Kalibawang II', 2025, 'Bendo - Bolon', 2.3, 0.7)`;
+    // Survei ruas = kondisi ruas SK + Tahun Data (migrasi 043); kecamatan ruas dari atributnya.
+    await editor.post(`${API}/layers/jalan-kabupaten/features`).send({ properties: { nama_ruas: 'Bendo - Bolon', kecamatan: 'Kalibawang', kondisi: 'Rusak Ringan', panjang_km: 3 }, tahunData: 2025, geometry: road }).expect(201);
     // Penduduk miskin = satu layer; tahun di atribut, fitur = poligon kalurahan + tahun + jumlah.
     const miskin = (tahun: number, kecamatan: string, jumlah: number) =>
       editor.post(`${API}/layers/penduduk-miskin/features`).send({ properties: { kecamatan, kalurahan: 'Bendungan', tahun, jumlah }, geometry: WATES }).expect(201);
@@ -253,11 +259,20 @@ describe('tiles & stats', () => {
     await miskin(2026, 'Pengasih', 77);
 
     const all = await viewer.get(`${API}/stats/ruas-jalan`).expect(200);
-    expect(all.body).toEqual([expect.objectContaining({ ruas: 'Bendo - Bolon', baik: 2.3, rusakBerat: 0.7, sedang: 0 })]);
+    expect(all.body).toEqual([{ kecamatan: 'Kalibawang', wilayah: 'Kalibawang', tahun: 2025, ruas: 'Bendo - Bolon', baik: 0, sedang: 0, rusakRingan: 3, rusakBerat: 0 }]);
     expect((await viewer.get(`${API}/stats/ruas-jalan?kecamatan=kalibawang`).expect(200)).body).toHaveLength(1);
     expect((await viewer.get(`${API}/stats/ruas-jalan?kecamatan=Wates`).expect(200)).body).toEqual([]);
     expect((await viewer.get(`${API}/stats/ruas-jalan?dari=2025&sampai=2025`).expect(200)).body).toHaveLength(1);
     expect((await viewer.get(`${API}/stats/ruas-jalan?dari=2026`).expect(200)).body).toEqual([]);
+    // km survei DD-1 tersimpan & kelasnya sama dengan kondisi -> km per kondisi dipakai, bukan panjang ruas utuh.
+    const km = (p: Record<string, unknown>) => sql`UPDATE features_all SET properties = properties || ${sql.json(p as never)}::jsonb WHERE properties->>'nama_ruas' = 'Bendo - Bolon'`;
+    await km({ baik_km: 2, sedang_km: 0, rusak_ringan_km: 1, rusak_berat_km: 0 });
+    expect((await viewer.get(`${API}/stats/ruas-jalan`).expect(200)).body[0]).toMatchObject({ baik: 2, sedang: 0, rusakRingan: 1, rusakBerat: 0 });
+    // Kondisi diubah manual (tak lagi sesuai km) -> panjang utuh masuk ke kondisi manual.
+    await km({ kondisi: 'Baik' });
+    expect((await viewer.get(`${API}/stats/ruas-jalan`).expect(200)).body[0]).toMatchObject({ baik: 3, rusakRingan: 0 });
+    await sql`UPDATE features_all SET properties = (properties - '{baik_km,sedang_km,rusak_ringan_km,rusak_berat_km}'::text[]) || '{"kondisi": "Rusak Ringan"}'::jsonb
+      WHERE properties->>'nama_ruas' = 'Bendo - Bolon'`;
 
     const layers = (await viewer.get(`${API}/layers`).expect(200)).body as { slug: string; year: number; category: string; style: { steps?: unknown } }[];
     expect(layers.find((l) => l.slug === 'penduduk-miskin')).toMatchObject({ year: null, category: 'Sosial', style: { steps: expect.anything() } });
@@ -267,7 +282,7 @@ describe('tiles & stats', () => {
     const byKec = (await viewer.get(`${API}/stats/timeseries/kecamatan`).expect(200)).body;
     expect(byKec).toEqual([
       { tahun: 2024, kecamatan: 'Wates', miskin: 30, jalanKm: 0, jalanRusakKm: 0 },
-      { tahun: 2025, kecamatan: 'Kalibawang', miskin: 0, jalanKm: 3, jalanRusakKm: 0.7 },
+      { tahun: 2025, kecamatan: 'Kalibawang', miskin: 0, jalanKm: 3, jalanRusakKm: 3 },
       { tahun: 2026, kecamatan: 'Pengasih', miskin: 77, jalanKm: 0, jalanRusakKm: 0 },
       { tahun: 2026, kecamatan: 'Wates', miskin: 129, jalanKm: 0, jalanRusakKm: 0 },
     ]);
@@ -275,7 +290,7 @@ describe('tiles & stats', () => {
     const ts = await viewer.get(`${API}/stats/timeseries`).expect(200);
     expect(ts.body).toEqual([
       expect.objectContaining({ tahun: 2024, miskin: 30, jalanKm: 0 }),
-      expect.objectContaining({ tahun: 2025, miskin: 0, jalanKm: 3, jalanRusakKm: 0.7 }),
+      expect.objectContaining({ tahun: 2025, miskin: 0, jalanKm: 3, jalanRusakKm: 3 }),
       expect.objectContaining({ tahun: 2026, miskin: 206 }),
     ]);
     // Seri tambahan tren: jiwa miskin per kecamatan; objek kosong di tahun tanpa data kemiskinan.
@@ -289,59 +304,11 @@ describe('tiles & stats', () => {
     expect((await viewer.get(`${API}/stats/timeseries?kecamatan=Sentolo`).expect(200)).body).toEqual([]);
   });
 
-  it('tabel ruas jalan: daftar, tambah, ubah, hapus, ekspor CSV; viewer hanya baca', async () => {
-    const row = { kecamatan: 'Kalibawang', wilayah: 'Kalibawang II', tahun: 2024, ruas: 'Uji - Coba', baik: 1, sedang: 0, rusakRingan: 0.2, rusakBerat: 0, perbaikan: 0 };
-    await viewer.post(`${API}/tables/ruas-jalan`).send(row).expect(403);
-    const { id } = (await editor.post(`${API}/tables/ruas-jalan`).send(row).expect(201)).body;
-    await editor.post(`${API}/tables/ruas-jalan`).send(row).expect(409);
-    await editor.post(`${API}/tables/ruas-jalan`).send({ ...row, ruas: 'Lain', baik: -1 }).expect(400);
-    await editor.patch(`${API}/tables/ruas-jalan/${id}`).send({ rusakBerat: 0.4 }).expect(200);
-    const list = (await viewer.get(`${API}/tables/ruas-jalan?tahun=2024`).expect(200)).body;
-    expect(list).toEqual([expect.objectContaining({ id, ruas: 'Uji - Coba', rusakBerat: 0.4, rusakRingan: 0.2 })]);
-    const csv = await viewer.get(`${API}/tables/ruas-jalan/export?tahun=2024`).expect(200);
-    expect(csv.text).toContain('rusak_berat');
-    expect(csv.text).toContain('Uji - Coba');
-    await editor.delete(`${API}/tables/ruas-jalan/${id}`).expect(204);
-    await editor.delete(`${API}/tables/ruas-jalan/${id}`).expect(404);
-  });
-
-  it('kondisi ruas SK ikut tabel survei: ambang 20% dari kelas terburuk, tanpa survei = Belum Disurvei', async () => {
-    const f = (await editor.post(`${API}/layers/jalan-kabupaten/features`).send({ properties: { nama_ruas: 'Sinkron - Uji' }, geometry: road }).expect(201)).body;
-    const kondisi = async () => (await viewer.get(`${API}/features/${f.id}`).expect(200)).body.properties;
-    const row = { kecamatan: 'Kalibawang', wilayah: 'Kalibawang II', tahun: 2025, ruas: 'Sinkron Uji', baik: 1, sedang: 0, rusakRingan: 0, rusakBerat: 1, perbaikan: 0 };
-    const { id } = (await editor.post(`${API}/tables/ruas-jalan`).send(row).expect(201)).body;
-    // Nama dicocokkan tanpa tanda baca/spasi; rusak berat 50% -> Rusak Berat.
-    expect(await kondisi()).toMatchObject({ kondisi: 'Rusak Berat', baik_km: 1, rusak_berat_km: 1, tahun_survei: 2025 });
-    // Kelas ikut tahun global: survei 2025 tidak berlaku untuk tahun 2024.
-    expect((await viewer.get(`${API}/features/${f.id}?tahun=2024`).expect(200)).body.properties).toEqual({ nama_ruas: 'Sinkron - Uji', kondisi: 'Belum Disurvei' });
-    const rb = async (tahun: number) => ((await viewer.get(`${API}/stats/layers/jalan-kabupaten?by=kondisi&tahun=${tahun}`).expect(200)).body as { key: string; count: number }[])
-      .find((r) => r.key === 'Rusak Berat')?.count ?? 0;
-    expect(await rb(2025)).toBe((await rb(2024)) + 1);
-    // Atribut kondisi bawaan SHP diabaikan: kelas selalu dari tabel survei.
-    await sql`UPDATE features SET properties = properties || '{"kondisi": "Baik", "baik_km": 9}'::jsonb WHERE id = ${f.id}`;
-    expect(await kondisi()).toMatchObject({ kondisi: 'Rusak Berat', baik_km: 1 });
-    // Baris survei melapor apakah namanya punya ruas SK (geometri di peta).
-    const ruas = (await viewer.get(`${API}/stats/ruas-jalan`).expect(200)).body as { ruas: string; matched: boolean }[];
-    expect(ruas.find((r) => r.ruas === 'Sinkron Uji')?.matched).toBe(true);
-    expect(ruas.find((r) => r.ruas === 'Bendo - Bolon')?.matched).toBe(false);
-    // Rusak berat 25% tetap Rusak Berat walau Baik terpanjang; 10% saja -> Baik.
-    await editor.patch(`${API}/tables/ruas-jalan/${id}`).send({ baik: 3 }).expect(200);
-    expect((await kondisi()).kondisi).toBe('Rusak Berat');
-    await editor.patch(`${API}/tables/ruas-jalan/${id}`).send({ baik: 9 }).expect(200);
-    expect((await kondisi()).kondisi).toBe('Baik');
-    await editor.patch(`${API}/tables/ruas-jalan/${id}`).send({ rusakBerat: 0, rusakRingan: 3 }).expect(200);
-    expect((await kondisi()).kondisi).toBe('Rusak Ringan');
-    await editor.patch(`${API}/tables/ruas-jalan/${id}`).send({ rusakRingan: 0, sedang: 3 }).expect(200);
-    expect((await kondisi()).kondisi).toBe('Sedang');
-    await editor.delete(`${API}/tables/ruas-jalan/${id}`).expect(204);
-    const after = await kondisi();
-    expect(after.kondisi).toBe('Belum Disurvei');
-    // Awalan "Jl." diabaikan dan ujung ruas boleh terbalik: "Jl. Balik - Ujung" (SHP) = "Ujung - Balik" (tabel).
-    const g = (await editor.post(`${API}/layers/jalan-kabupaten/features`).send({ properties: { nama_ruas: 'Jl. Balik - Ujung' }, geometry: road }).expect(201)).body;
-    const rev = (await editor.post(`${API}/tables/ruas-jalan`).send({ ...row, ruas: 'Ujung - Balik', baik: 0, sedang: 2, rusakBerat: 0 }).expect(201)).body;
-    expect((await viewer.get(`${API}/features/${g.id}`).expect(200)).body.properties.kondisi).toBe('Sedang');
-    await editor.delete(`${API}/tables/ruas-jalan/${rev.id}`).expect(204);
-    expect(after).not.toHaveProperty('baik_km');
+  it('kelas kondisi survei DD1 (ruas_kelas, dipakai impor): ambang 20% dari kelas terburuk', async () => {
+    const kelas = async (b: number, s: number, rr: number, rb: number) =>
+      (await sql<{ k: string }[]>`SELECT ruas_kelas(${b}, ${s}, ${rr}, ${rb}) AS k`)[0]!.k;
+    expect([await kelas(1, 0, 0, 1), await kelas(3, 0, 0, 1), await kelas(9, 0, 0, 1), await kelas(9, 0, 3, 0), await kelas(9, 3, 0, 0), await kelas(0, 0, 0, 0)])
+      .toEqual(['Rusak Berat', 'Rusak Berat', 'Baik', 'Rusak Ringan', 'Sedang', 'Belum Disurvei']);
   });
 });
 
@@ -437,6 +404,32 @@ describe('statistik keputusan wilayah', () => {
     // ±2,2 km di seluruh zona, ±1,1 km di bagian Wates saja.
     expect(all!.jalanKm).toBeCloseTo(2.2, 0);
     expect(wates!.jalanKm).toBeCloseTo(1.1, 0);
+    // Penyebut: semua objek sejenis di wilayah yang sama, tak pernah lebih kecil dari yang terpapar.
+    type Tot = { total: { sekolah: number; jalanKm: number } };
+    const [ta, tw] = [(all as Row & Tot).total, (wates as Row & Tot).total];
+    expect(ta.sekolah).toBeGreaterThanOrEqual(2);
+    expect(tw.sekolah).toBeGreaterThanOrEqual(1);
+    expect(ta.sekolah).toBeGreaterThan(tw.sekolah);
+    expect(ta.jalanKm).toBeGreaterThanOrEqual(all!.jalanKm);
+    expect(tw.jalanKm).toBeGreaterThanOrEqual(wates!.jalanKm);
+  });
+
+  it('objek di balik angka keterpaparan: sama dengan hitungan, geometri dipotong ke zona untuk overlay peta', async () => {
+    type Obj = { layer: string; field: string | null; nilai: string | null; zona: { type: string } | null;
+      rows: { nama: string; kecamatan: string; nilai: number | null; geometry: { type: string } }[] };
+    const objects = async (kind: string, q = '') => (await viewer.get(`${API}/stats/exposure/objects?jenis=Tsunami&kind=${kind}${q}`).expect(200)).body as Obj;
+    const sekolah = await objects('sekolah');
+    expect(sekolah).toMatchObject({ layer: 'utilitas-umum', field: 'jenis', nilai: 'Pendidikan', zona: { type: expect.stringMatching(/Polygon$/) } });
+    expect(sekolah.rows.map((r) => r.nama).sort()).toEqual(['SD Tsunami Dalam', 'SD Tsunami Luar']);
+    expect(sekolah.rows[0]).toMatchObject({ nilai: null, geometry: { type: 'Point' } });
+    expect((await objects('sekolah', '&kecamatan=Wates')).rows.map((r) => r.nama)).toEqual(['SD Tsunami Dalam']);
+    // Jalan: panjang & geometri hanya bagian di dalam zona (±2,2 km dari ruas 3,3 km).
+    const jalan = await objects('jalan');
+    expect(jalan.rows.find((r) => r.nama === 'Ruas Uji Tsunami')).toMatchObject({ geometry: { type: 'LineString' } });
+    expect(jalan.rows.find((r) => r.nama === 'Ruas Uji Tsunami')!.nilai).toBeCloseTo(2.2, 0);
+    expect((await objects('wisata')).rows).toEqual([]);
+    expect((await objects('permukiman')).rows).toEqual([]);
+    await viewer.get(`${API}/stats/exposure/objects?jenis=Tsunami&kind=gedung`).expect(400);
   });
 
   it('keputusan Selesai (dengan anggaran & sumber dana): hilang dari peringatan', async () => {

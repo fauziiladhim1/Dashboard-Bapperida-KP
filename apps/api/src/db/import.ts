@@ -12,8 +12,8 @@ import { KECAMATAN_EXPR } from '../modules/features.js';
 import { getLayer } from '../modules/layers.js';
 import { csvFeatures, insertFeatures, normalizeFeatures } from '../modules/upload.js';
 import { createDb, type Sql } from './client.js';
-import { miskinOutliers, parseDd1, parseKawasanCsv, parseKmlPolygons, parseLpju, parseMiskin, parseRuasCsv, parseRuasSk, ruasMeta } from './parse.js';
-import { JALAN_SLUG, touchJalan } from '../modules/tabular.js';
+import { miskinOutliers, parseDd1, parseKawasanCsv, parseKmlPolygons, parseLpju, parseMiskin, parseRuasSk } from './parse.js';
+import { JALAN_SLUG } from '../modules/tabular.js';
 import { LAYERS, MISKIN_SLUG, upsertLayer, type LayerSeed } from './seed.js';
 import { removeFiles, takeMedia } from '../lib/media.js';
 
@@ -182,9 +182,54 @@ const importTitikKawasan = async (tx: Sql, file: string) => {
   await assignWilayah(tx, layer.id);
 };
 
-/** Ruas jalan kabupaten SK (`SK Jalan Kabupaten Kulon Progo/Draft_Final_rev3.shp`) -> layer `jalan-kabupaten`: geometri + nama ruas saja; kondisi dihitung dari tabel survei saat query (ruas_props). */
+/** Atribut km per kondisi survei pada ruas SK (lihat `ruasSurvei` di modules/stats.ts). */
+const RUAS_KM = ['baik_km', 'sedang_km', 'rusak_ringan_km', 'rusak_berat_km'];
+
+type Survei = { nomor?: string | null; ruas: string; baik: number; sedang: number; rr: number; rb: number };
+
+/**
+ * Survei kondisi (km per kondisi) -> atribut ruas SK `jalan-kabupaten`, dicocokkan lewat nomor lalu nama ruas (nama
+ * persis didahulukan, lalu nama terbalik). Survei yang lebih lama dari survei yang sudah tercatat di ruas tidak menimpa.
+ * Baris kembar (nomor & nama sama) dijumlah dulu.
+ */
+const applySurvei = async (tx: Sql, tahun: number, rows: Survei[], label: string) => {
+  const merged = Object.values(rows.reduce<Record<string, Survei>>((acc, r) => {
+    const k = `${r.nomor ?? ''}|${r.ruas}`;
+    const a = acc[k];
+    acc[k] = a ? { ...a, baik: a.baik + r.baik, sedang: a.sedang + r.sedang, rr: a.rr + r.rr, rb: a.rb + r.rb } : { ...r, nomor: r.nomor ?? null };
+    return acc;
+  }, {}));
+  const hit = await tx<{ ruas: string }[]>`
+    WITH s AS (
+      SELECT x.*, ruas_key(x.ruas) AS k, ruas_key_rev(x.ruas) AS kr
+      FROM jsonb_to_recordset(${tx.json(merged)}::jsonb) AS x(nomor text, ruas text, baik float, sedang float, rr float, rb float)
+    ), m AS (
+      SELECT DISTINCT ON (f.id) f.id, s.*
+      FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
+      JOIN s ON (s.nomor IS NOT NULL AND f.properties->>'nomor_ruas' = s.nomor) OR ruas_key(f.properties->>'nama_ruas') IN (s.k, s.kr)
+      ORDER BY f.id, (f.properties->>'nomor_ruas' = s.nomor) IS TRUE DESC, (ruas_key(f.properties->>'nama_ruas') = s.k) DESC
+    )
+    UPDATE features_all f SET tahun_data = ${tahun}::int,
+      -- km per kondisi ikut disimpan: KPI km rusak berat & kemantapan memakai km survei, bukan panjang ruas utuh per kelas.
+      properties = f.properties || jsonb_build_object('kondisi', ruas_kelas(m.baik, m.sedang, m.rr, m.rb),
+        'baik_km', m.baik, 'sedang_km', m.sedang, 'rusak_ringan_km', m.rr, 'rusak_berat_km', m.rb)
+    FROM m WHERE f.id = m.id AND (f.properties->>'kondisi' IS NULL OR f.properties->>'kondisi' = 'Belum Disurvei' OR f.tahun_data <= ${tahun})
+    RETURNING m.ruas`;
+  const found = new Set(hit.map((h) => h.ruas));
+  const miss = merged.filter((r) => !found.has(r.ruas));
+  console.log(`  ${JALAN_SLUG} <- survei ${label} ${tahun}: ${hit.length} ruas diperbarui`);
+  if (miss.length) console.warn(`  ${miss.length} baris survei tanpa ruas SK yang cocok (atau ruasnya sudah bersurvei lebih baru): ${miss.map((r) => r.ruas).join('; ')}`);
+};
+
+/** Ruas jalan kabupaten SK (`SK Jalan Kabupaten Kulon Progo/Draft_Final_rev3.shp`) -> layer `jalan-kabupaten`: geometri + nama ruas; atribut survei lama dipasang lagi. */
 const skDir = (dataDir: string) => path.join(dataDir, 'SK Jalan Kabupaten Kulon Progo');
 const importJalanSk = async (tx: Sql, dataDir: string) => {
+  // Kondisi (atribut) & tahun survei (tahun_data) tersimpan di ruas: disimpan dulu, lalu dipasang lagi ke geometri SK baru (nomor/nama sama).
+  const lama = await tx<{ nomor: string | null; ruas: string; tahun: number; props: Record<string, unknown> }[]>`
+    SELECT f.properties->>'nomor_ruas' AS nomor, f.properties->>'nama_ruas' AS ruas, f.tahun_data AS tahun,
+      jsonb_strip_nulls(jsonb_build_object('kondisi', f.properties->'kondisi')) || (SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb)
+        FROM jsonb_each(f.properties) e(k, v) WHERE k = ANY(${RUAS_KM}::text[])) AS props
+    FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}`;
   const layer = await resetLayer(tx, JALAN_SLUG);
   const features = (await readShp(skDir(dataDir), 'Draft_Final_rev3')).map((f) => ({ ...f, properties: parseRuasSk(f.properties ?? {}) }));
   await insert(tx, layer, 'Draft_Final_rev3', features);
@@ -192,6 +237,13 @@ const importJalanSk = async (tx: Sql, dataDir: string) => {
   // ponytail: toleransi tetap 15 m; jadikan argumen bila surveyor butuh nilai lain.
   const [row] = await tx<{ n: number }[]>`SELECT snap_jalan(${layer.id}, 15) AS n`;
   console.log(`  ${JALAN_SLUG}: ${row?.n ?? 0} ujung ruas disambung (celah <= 15 m)`);
+  await tx`
+    UPDATE features_all f SET properties = f.properties || x.props, tahun_data = x.tahun
+    FROM jsonb_to_recordset(${tx.json(lama)}::jsonb) AS x(nomor text, ruas text, tahun int, props jsonb)
+    WHERE f.layer_id = ${layer.id} AND ((x.nomor IS NOT NULL AND f.properties->>'nomor_ruas' = x.nomor) OR f.properties->>'nama_ruas' = x.ruas)`;
+  await tx`UPDATE features_all SET properties = properties || '{"kondisi": "Belum Disurvei"}'::jsonb WHERE layer_id = ${layer.id} AND NOT properties ? 'kondisi'`;
+  // Geometri tertukar & panjang SK ganda di sumber (044_audit_data.sql).
+  await tx`SELECT koreksi_ruas_sk()`;
 };
 
 /**
@@ -203,15 +255,19 @@ type StatusRoad = keyof typeof STATUS_ROADS;
 const importJalanStatus = async (tx: Sql, dataDir: string, slug: StatusRoad) => {
   const [folder, file] = STATUS_ROADS[slug];
   const layer = await resetLayer(tx, slug);
+  // LENGTH di SHP = panjang SELURUH ruas, berulang di tiap potongan (ruas 19: tiga potongan, masing-masing 13,35 km), jadi
+  // dijumlah per fitur hasilnya ganda (provinsi 272 km, geometri 146 km). Panjang fitur = geometrinya (sama dengan `Jarak`).
+  // TOPONIM = fungsi ("Jalan Lokal"), bukan nama: ruas tanpa Nama_Ruas dinamai dari nomornya.
   const features = (await readShp(path.join(dataDir, folder), file)).map((f) => {
     const p = f.properties ?? {};
-    const len = Number(p.LENGTH);
+    const nomor = Number(p.Nomor_Ruas) ? String(p.Nomor_Ruas) : null;
     return { ...f, properties: {
-      nama_ruas: String(p.Nama_Ruas || p.TOPONIM || folder), nomor_ruas: Number(p.Nomor_Ruas) ? String(p.Nomor_Ruas) : null,
-      fungsi: p.TOPONIM || null, panjang_km: len > 0 ? Math.round(len * 1000) / 1000 : null,
+      nama_ruas: String(p.Nama_Ruas || (nomor ? `${folder} Ruas ${nomor}` : folder)), nomor_ruas: nomor, fungsi: p.TOPONIM || null,
     } };
   });
   await insert(tx, layer, file, features);
+  // Potongan < 10 m = sisa digitasi (Jarak 1–2 m), bukan ruas.
+  await tx`DELETE FROM features WHERE layer_id = ${layer.id} AND ST_Length(geom::geography) < 10`;
   const batas = (await getLayer(tx, 'batas-administrasi')).id;
   await tx`
     UPDATE features f SET properties = f.properties || jsonb_build_object('kapanewon', k.names, 'kecamatan', k.top)
@@ -222,10 +278,9 @@ const importJalanStatus = async (tx: Sql, dataDir: string, slug: StatusRoad) => 
         FROM features a WHERE a.layer_id = ${batas} AND ST_Intersects(a.geom, r.geom) GROUP BY 1
       ) x WHERE r.layer_id = ${layer.id} GROUP BY r.id
     ) k WHERE f.id = k.id`;
-  // LENGTH kosong/0 di sebagian ruas: panjang dari geometri.
   await tx`
     UPDATE features SET properties = properties || jsonb_build_object('panjang_km', round((ST_Length(geom::geography) / 1000)::numeric, 3))
-    WHERE layer_id = ${layer.id} AND (properties->>'panjang_km') IS NULL`;
+    WHERE layer_id = ${layer.id}`;
 };
 
 /** Titik lampu PJU Dishub (`DATA DISHUB LPJU/DATA DISHUB LPJU/DISHUB_LPJU.shp`, WGS84) -> layer `pju`. */
@@ -303,17 +358,6 @@ const importLayers = async (tx: Sql, rbiDir: string, dataDir: string) => {
   console.log(`  ${dropped.count} fitur di luar Kulon Progo dibuang`);
 };
 
-const importRuas = async (tx: Sql, file: string) => {
-  const meta = ruasMeta(path.basename(file));
-  const rows = parseRuasCsv(await readFile(file, 'utf8'));
-  await tx`DELETE FROM ruas_jalan WHERE wilayah = ${meta.wilayah} AND tahun = ${meta.tahun}`;
-  for (const r of rows) {
-    await tx`
-      INSERT INTO ruas_jalan (kecamatan, wilayah, tahun, ruas, baik, sedang, rusak_ringan, rusak_berat, perbaikan)
-      VALUES (${meta.kecamatan}, ${meta.wilayah}, ${meta.tahun}, ${r.ruas}, ${r.baik}, ${r.sedang}, ${r.rusakRingan}, ${r.rusakBerat}, ${r.perbaikan})`;
-  }
-  console.log(`  ruas_jalan <- ${meta.wilayah} ${meta.tahun}: ${rows.length}`);
-};
 
 /** Layer baru belum ada di DB lama: dibuat dari seed dulu, lalu diisi ulang (resetLayer). */
 const freshLayer = async (tx: Sql, slug: string) => {
@@ -411,42 +455,28 @@ const importGeopark = async (tx: Sql, dataDir: string) => {
 /** Kawasan kumuh SK 53/C/2025: tabel lampiran (disalin dari PDF ke db/data/kumuh-2025.csv) -> titik per RT. */
 const importKumuh = async (tx: Sql) => {
   const layer = await freshLayer(tx, 'kawasan-kumuh');
-  // Titik RT dibaca sebagai titik lalu dijadikan lingkaran seluas luas_ha (r = sqrt(luas / pi)), sesuai luas SK.
+  // Titik di koordinat RT (kolom lat/lon); luas kawasan tetap di atribut luas_ha.
   const points = await csvFeatures(tx, await readFile(new URL('./data/kumuh-2025.csv', import.meta.url)));
-  await insert(tx, { ...layer, geomType: 'Point' }, 'kumuh-2025.csv', points);
-  await tx`
-    UPDATE features SET geom = ST_Multi(ST_Buffer(geom::geography, sqrt((properties->>'luas_ha')::float * 1e4 / pi()), 16)::geometry)
-    WHERE layer_id = ${layer.id}`;
+  await insert(tx, layer, 'kumuh-2025.csv', points);
 };
 
-/** FORM DD-1 (DD1.xlsx) -> tabel survei ruas tahun `tahun`, menggantikan seluruh baris tahun itu. */
+/**
+ * FORM DD-1 (DD1.xlsx) = satu-satunya sumber kondisi ruas SK: atribut survei semua ruas dikosongkan dulu (termasuk sisa
+ * rekap tabel lama tanpa koordinat), lalu diisi dari DD1 tahun `tahun` (km per kondisi). Ruas yang tidak ada di DD1 jadi
+ * "Belum Disurvei".
+ */
 const importDd1 = async (tx: Sql, file: string, tahun: number) => {
   const [sheet] = await readXlsxFile(file);
   const rows = parseDd1(sheet!.data as unknown[][]);
-  const old = await tx`DELETE FROM ruas_jalan WHERE tahun = ${tahun}`;
-  // Nama ruas kembar di kecamatan sama digabung (km dijumlah): kunci unik tabel = (wilayah, tahun, ruas).
-  await tx`
-    INSERT INTO ruas_jalan (kecamatan, wilayah, tahun, ruas, nomor, baik, sedang, rusak_ringan, rusak_berat, perbaikan)
-    SELECT kecamatan, kecamatan, ${tahun}, ruas, min(nomor), sum(baik), sum(sedang), sum(rr), sum(rb), 0
-    FROM jsonb_to_recordset(${tx.json(rows.map((r) => ({ kecamatan: r.kecamatan, ruas: r.ruas, nomor: r.nomor, baik: r.baik, sedang: r.sedang, rr: r.rusakRingan, rb: r.rusakBerat })))}::jsonb)
-      AS r(kecamatan text, ruas text, nomor text, baik numeric, sedang numeric, rr numeric, rb numeric)
-    GROUP BY kecamatan, ruas`;
+  const cleared = await tx`
+    UPDATE features_all f SET properties = (f.properties - ${RUAS_KM}::text[]) || '{"kondisi": "Belum Disurvei"}'::jsonb
+    FROM layers l WHERE l.id = f.layer_id AND l.slug = ${JALAN_SLUG}`;
+  console.log(`  ${cleared.count} ruas: atribut survei lama dikosongkan`);
   const sum = (k: 'panjang' | 'baik' | 'sedang' | 'rusakRingan' | 'rusakBerat') => Math.round(rows.reduce((n, r) => n + r[k], 0) * 100) / 100;
-  console.log(`  ruas_jalan ${tahun} <- DD1: ${rows.length} ruas (${old.count} baris lama diganti); panjang ${sum('panjang')} km,`,
-    `baik ${sum('baik')}, sedang ${sum('sedang')}, rusak ringan ${sum('rusakRingan')}, rusak berat ${sum('rusakBerat')} km`);
-  const unmatched = await tx<{ ruas: string }[]>`
-    SELECT r.ruas FROM ruas_jalan r WHERE r.tahun = ${tahun} AND NOT EXISTS (
-      SELECT 1 FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
-      WHERE f.properties->>'nomor_ruas' = r.nomor OR ruas_key(f.properties->>'nama_ruas') IN (r.ruas_k, ruas_key_rev(r.ruas)))`;
-  if (unmatched.length) console.warn(`  ${unmatched.length} ruas DD1 tanpa pasangan di peta: ${unmatched.map((u) => u.ruas).join('; ')}`);
-  // Penamaan mengikuti SK Jalan: nomor sama tapi ejaan DD1 beda (mis. "Pulodadi" vs SK "Polodadi") -> nama SK.
-  const ejaan = await tx`
-    UPDATE ruas_jalan r SET ruas = f.properties->>'nama_ruas'
-    FROM features f JOIN layers l ON l.id = f.layer_id AND l.slug = ${JALAN_SLUG}
-    WHERE r.tahun = ${tahun} AND f.properties->>'nomor_ruas' = r.nomor AND r.ruas IS DISTINCT FROM f.properties->>'nama_ruas'
-    RETURNING r.id`;
-  console.log(`  ${ejaan.count} nama ruas diseragamkan ke ejaan SK`);
-  await touchJalan(tx);
+  console.log(`  DD1 ${tahun}: ${rows.length} ruas; panjang ${sum('panjang')} km, baik ${sum('baik')}, sedang ${sum('sedang')},`,
+    `rusak ringan ${sum('rusakRingan')}, rusak berat ${sum('rusakBerat')} km`);
+  await applySurvei(tx, tahun, rows.map((r) => ({ nomor: r.nomor, ruas: r.ruas, baik: r.baik, sedang: r.sedang, rr: r.rusakRingan, rb: r.rusakBerat })), 'DD1');
+  await tx`SELECT koreksi_ruas_sk()`;
 };
 
 /** xlsx penduduk miskin -> layer `penduduk-miskin` (semua tahun), fitur = poligon kalurahan + tahun + jumlah. */
@@ -499,11 +529,8 @@ try {
     if (only) throw new Error(`--only=${only} tidak dikenal (pakai: titik, pju, jalan, jalan-nasional, jalan-provinsi, aerotropolis, geopark, kumuh, dd1)`);
     console.log('Layer RBI:');
     await importLayers(t, rbiDir, dir);
-    console.log('Tabel:');
-    for (const f of pick(/^Data Jalan.*\.csv$/i)) await importRuas(t, f);
+    console.log('Kemiskinan:');
     for (const f of pick(/miskin.*\.xlsx$/i)) await importMiskin(t, f);
-    // Kondisi ruas dihitung saat query dari tabel survei; cukup segarkan cache tile layer ruas.
-    await touchJalan(t);
   });
   await removeFiles(process.env.UPLOAD_DIR ?? 'uploads', orphanFiles);
   console.log('Import selesai');

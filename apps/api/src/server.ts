@@ -2,19 +2,28 @@ import { createApp } from './app.js';
 import { parseEnv } from './config/env.js';
 import { createDb } from './db/client.js';
 import { autoUpdate } from './db/inarisk.js';
-import { syncAdminPassword } from './db/seed.js';
+import { migrate } from './db/migrate.js';
 import { exposureRows } from './modules/stats.js';
 
 const env = parseEnv(process.env);
 const sql = createDb(env.DATABASE_URL);
-// .env sumber password superadmin bawaan: disamakan tiap start (hanya bila berbeda, agar sesi "Ingat saya" tidak tercabut).
-if (env.SEED_ADMIN_EMAIL && env.SEED_ADMIN_PASSWORD) {
-  const result = await syncAdminPassword(sql, { email: env.SEED_ADMIN_EMAIL, password: env.SEED_ADMIN_PASSWORD });
-  if (result === 'updated') console.log(`Password ${env.SEED_ADMIN_EMAIL} disamakan dengan SEED_ADMIN_PASSWORD`);
-}
+// Skema selalu terbaru tanpa langkah manual saat deploy: migrasi baru dijalankan tiap start (yang sudah jalan dilewati).
+// ponytail: tanpa advisory lock, aman untuk satu instance API; tambahkan pg_advisory_lock bila API > 1 replika.
+const applied = await migrate(sql);
+if (applied.length) console.log(`Migrasi dijalankan: ${applied.join(', ')}`);
+// SEED_ADMIN_PASSWORD hanya password awal (db:seed): setelah itu diganti dari Pengaturan Akun dan tersimpan di DB.
+// Lupa password: `npm run db:admin-password` menyamakannya lagi dengan .env.
 const server = createApp({ sql, env }).listen(env.PORT, () => console.log(`API berjalan di http://localhost:${env.PORT}`));
 // Keterpaparan bencana ±4 dtk tanpa cache: dihitung sekali di latar saat start, kartu Ringkasan pertama langsung dari cache.
-void exposureRows(sql).catch((e: Error) => console.warn(`Pemanasan cache keterpaparan gagal: ${e.message}`));
+// Lalu per kecamatan (±2 dtk masing-masing), berurutan agar tidak membebani DB saat pengguna pertama masuk.
+void exposureRows(sql)
+  .then(async () => {
+    const kecs = await sql<{ k: string }[]>`
+      SELECT DISTINCT a.properties->>'kecamatan' AS k FROM features a JOIN layers l ON l.id = a.layer_id
+      WHERE l.slug = 'batas-administrasi' AND a.properties->>'kecamatan' IS NOT NULL`;
+    for (const { k } of kecs) await exposureRows(sql, k);
+  })
+  .catch((e: Error) => console.warn(`Pemanasan cache keterpaparan gagal: ${e.message}`));
 
 // Data potensi bencana: cek 1 menit setelah start lalu tiap 24 jam; unduhan InaRISK hanya bila salinan > 30 hari.
 // ponytail: timer dalam proses, cukup untuk satu instance API. Bila API diskalakan >1 replika, pindahkan ke cron host.

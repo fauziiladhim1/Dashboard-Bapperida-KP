@@ -1,19 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseDd1, parseKawasanCsv, parseKmlPolygons, parseKoordinat, parseLpju, parseMiskin, miskinOutliers, parseRuasSk, parseRuasCsv, ruasMeta, splitCsvLine } from '../src/db/parse.js';
+import { parseDd1, parseKawasanCsv, parseKmlPolygons, parseKoordinat, parseLpju, parseMiskin, miskinOutliers, parseRuasSk, splitCsvLine } from '../src/db/parse.js';
 
 describe('parser import', () => {
-  it('CSV ruas: angka "01.05", sel kosong, baris kosong', () => {
-    const csv = 'Ruas Jalan,Baik,Sedang,Rusak Ringan,Rusak Berat,Perbaikan 2026\r\nBogo - Boro,2.70,01.05,0.65,,x\r\n\r\n';
-    expect(parseRuasCsv(csv)).toEqual([{ ruas: 'Bogo - Boro', baik: 2.7, sedang: 1.05, rusakRingan: 0.65, rusakBerat: 0, perbaikan: 0 }]);
-    expect(parseRuasCsv('h\nPendek,1')[0]).toMatchObject({ baik: 1, perbaikan: 0 });
-    // Nama ruas berkoma dalam kutip tidak boleh menggeser angka.
-    expect(parseRuasCsv('h\n"Jl. Wates, Sentolo",1.5,2,0,0,0')[0]).toMatchObject({ ruas: 'Jl. Wates, Sentolo', baik: 1.5, sedang: 2 });
+  it('splitCsvLine: pemisah di dalam kutip dan kutip ganda', () => {
     expect(splitCsvLine('a;"b;""c""";', ';')).toEqual(['a', 'b;"c"', '']);
-  });
-
-  it('metadata dari nama file', () => {
-    expect(ruasMeta('Data Jalan  - KALIBAWANG II 2025.csv')).toEqual({ wilayah: 'Kalibawang II', kecamatan: 'Kalibawang', tahun: 2025 });
-    expect(() => ruasMeta('jalan.csv')).toThrow(/tidak dikenali/);
+    expect(splitCsvLine('"Jl. Wates, Sentolo",1.5')).toEqual(['Jl. Wates, Sentolo', '1.5']);
   });
 
   it('sheet kemiskinan: kapanewon merge, baris Total & kosong dilewati', () => {
@@ -68,6 +59,9 @@ describe('parser import', () => {
       .toEqual({ nama: 'APJ WTS NAS 1', lokasi: 'Jl. PURWOREJO KM. 1', jenis_lampu: 'SON-T', daya_watt: 250, tinggi_tiang: '9 m', daya_kwh_va: 4400, tahun_pasang: null, pengadaan: 'DISHUB KP', no_tiang: null, keterangan: 'KWH 2004' });
     expect(parseLpju({ Jenis_Lamp: 'SONT', Tinggi_Tia: 'stang' })).toMatchObject({ jenis_lampu: 'SON-T', tinggi_tiang: 'Stang', lokasi: null });
     expect(parseLpju({ Jenis_Lamp: 'HILANG' }).jenis_lampu).toBe('Hilang');
+    // Seri isi-otomatis Excel 3501..3517 -> 3500; nilai baku & di luar jenjang tetap.
+    expect([3507, 3500, 5500, 300, 4600].map((v) => parseLpju({ Daya_KWH: v }).daya_kwh_va)).toEqual([3500, 3500, 5500, 300, 4600]);
+    expect(parseLpju({ Daya_KWH: '-' }).daya_kwh_va).toBeNull();
     expect(parseLpju({ Jenis_Lamp: '-' }).jenis_lampu).toBe('Tidak Tercatat');
   });
   it('SK jalan: kode kapanewon dibuang, salah ketik dibetulkan, nomor + sub ruas, fungsi seragam', () => {
@@ -83,5 +77,10 @@ describe('parser import', () => {
       row('', '', null, null, 2.683, 2.4, 0.2, 0, 0.083), ['Persentase', null, null, null, null]]);
     expect(rows).toHaveLength(2);
     expect(rows[1]).toMatchObject({ nomor: '100.2', ruas: 'Ngestiharjo - Kulwaru II', kecamatan: 'Wates', rusakBerat: 0.083 });
+    // Sel km bertipe teks (desimal koma) atau kosong.
+    const teks = row('5', '0', 'Ruas Teks', 'Wates', 1, 0, 0, 0, 0);
+    teks[12] = '0,5';
+    teks[18] = null as never;
+    expect(parseDd1([teks])[0]).toMatchObject({ baik: 0.5, rusakBerat: 0 });
   });
 });

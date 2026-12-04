@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { activeFields } from '@/lib/layer-style';
-import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, CircleCheck, Eye, Layers, ListUl, Pencil, Plus, TrashBin } from '@gravity-ui/icons';
-import { Button, Card, Checkbox, Chip, Dropdown, Header, Kbd, Label, ListBox, SearchField, Select, Spinner, Table, type Selection, type SortDescriptor } from '@heroui/react';
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, CircleCheck, Eye, FileCode, FileZipper, Layers, LayoutCells, ListUl, Pencil, Plus, TrashBin } from '@gravity-ui/icons';
+import { Button, Card, Checkbox, Chip, Dropdown, Kbd, Label, ListBox, SearchField, Select, Spinner, Table, type Selection, type SortDescriptor } from '@heroui/react';
 import { AnimatePresence, m } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -26,7 +26,6 @@ import { LayerDialog } from './LayerDialog';
 import { UploadDialog } from './UploadDialog';
 import { FieldsDialog } from './FieldsDialog';
 import { isNumeric, showValue } from '@/lib/field-types';
-import { RUAS_SLUG, RuasTable } from './RuasTable';
 import { TrashTable } from './TrashTable';
 
 export default function DataPage() {
@@ -139,7 +138,7 @@ export default function DataPage() {
     return () => removeEventListener('keydown', onKey);
   }, []);
 
-  // Pemilih data: layer peta (dikelompokkan per kategori) lalu tabel non-spasial (rekap ruas jalan).
+  // Pemilih data: semua layer peta (data tanpa koordinat tidak dikelola di sini).
   const picker = (
     <Select aria-label={t('data.pickLayer')} selectedKey={slug} className="w-full sm:w-80"
       onSelectionChange={(s) => { setPage(1); setChecked(new Set()); navigate(`/data/${String(s)}${kec ? `?kec=${encodeURIComponent(kec)}` : ''}`); }}>
@@ -149,19 +148,11 @@ export default function DataPage() {
       </Select.Trigger>
       <Select.Popover>
         <ListBox>
-          <ListBox.Section>
-            <Header className="px-3 pt-2 pb-1 text-xs font-medium text-muted">{t('data.groupLayers')}</Header>
-            {(layers.data ?? []).map((l) => <ListBox.Item key={l.slug} id={l.slug} textValue={l.name}>{l.name}<ListBox.ItemIndicator /></ListBox.Item>)}
-          </ListBox.Section>
-          <ListBox.Section>
-            <Header className="px-3 pt-2 pb-1 text-xs font-medium text-muted">{t('data.groupTables')}</Header>
-            <ListBox.Item id={RUAS_SLUG} textValue={t('table.ruasTitle')}>{t('table.ruasTitle')}<ListBox.ItemIndicator /></ListBox.Item>
-          </ListBox.Section>
+          {(layers.data ?? []).map((l) => <ListBox.Item key={l.slug} id={l.slug} textValue={l.name}>{l.name}<ListBox.ItemIndicator /></ListBox.Item>)}
         </ListBox>
       </Select.Popover>
     </Select>
   );
-  if (slug === RUAS_SLUG) return <RuasTable picker={picker} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -182,9 +173,9 @@ export default function DataPage() {
               <Button variant="secondary"><ArrowDownToLine className="size-4" /> {t('data.export')}<ChevronDown className="size-4 text-muted" aria-hidden /></Button>
               <Dropdown.Popover placement="bottom end">
                 <Dropdown.Menu aria-label={t('data.export')}>
-                  <Dropdown.Item id="geojson" href={endpoints.exportUrl(slug, 'geojson', kec)} download textValue="GeoJSON"><Label>GeoJSON</Label></Dropdown.Item>
-                  <Dropdown.Item id="csv" href={endpoints.exportUrl(slug, 'csv', kec)} download textValue="CSV (Excel)"><Label>CSV (Excel)</Label></Dropdown.Item>
-                  <Dropdown.Item id="shp" href={endpoints.exportUrl(slug, 'shp', kec)} download textValue="Shapefile (SHP)"><Label>Shapefile (SHP, .zip)</Label></Dropdown.Item>
+                  <Dropdown.Item id="geojson" href={endpoints.exportUrl(slug, 'geojson', kec)} download textValue="GeoJSON"><FileCode className="size-4 text-muted" /><Label>GeoJSON</Label></Dropdown.Item>
+                  <Dropdown.Item id="csv" href={endpoints.exportUrl(slug, 'csv', kec)} download textValue="CSV (Excel)"><LayoutCells className="size-4 text-muted" /><Label>CSV (Excel)</Label></Dropdown.Item>
+                  <Dropdown.Item id="shp" href={endpoints.exportUrl(slug, 'shp', kec)} download textValue="Shapefile (SHP)"><FileZipper className="size-4 text-muted" /><Label>Shapefile (SHP, .zip)</Label></Dropdown.Item>
                 </Dropdown.Menu>
               </Dropdown.Popover>
             </Dropdown>
@@ -257,7 +248,10 @@ export default function DataPage() {
                       ...columns.map((c) => {
                         const v = f.properties[c.key];
                         const text = v == null || v === '' ? '–' : showValue(v);
-                        return <Table.Cell key={c.key} className={cn('max-w-60 truncate whitespace-nowrap', c.num && 'tabular-nums')}><span title={text}>{text}</span></Table.Cell>;
+                        // Kolom kelas layer (mis. kondisi jalan): titik warna sama dengan legenda peta.
+                        const dot = c.key === layer?.style.classField && v != null ? layer.style.classes?.[String(v)] : undefined;
+                        return <Table.Cell key={c.key} className={cn('max-w-60 truncate whitespace-nowrap', c.num && 'tabular-nums')}>
+                          {dot && <span aria-hidden className="mr-1.5 inline-block size-2 rounded-full align-middle" style={{ backgroundColor: dot }} />}<span title={text}>{text}</span></Table.Cell>;
                       }),
                       ...(decisionCol ? docCells(layer!, f, Boolean(writable), refresh) : []),
                       <Table.Cell key="tahun_data" className="tabular-nums">{f.tahunData}</Table.Cell>,

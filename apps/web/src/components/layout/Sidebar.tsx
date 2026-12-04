@@ -1,4 +1,4 @@
-import { ArrowRightFromSquare, Database, FileText, Gear, LayoutCellsLarge, MapPin, Persons } from '@gravity-ui/icons';
+import { ArrowRightFromSquare, BarsDescendingAlignLeft, Database, FileText, Gear, LayoutCellsLarge, MapPin, Persons } from '@gravity-ui/icons';
 import { ScrollShadow } from '@heroui/react';
 import type { ReactElement } from 'react';
 import { Button as AriaButton, Link as AriaLink } from 'react-aria-components';
@@ -16,6 +16,7 @@ type NavItem = { to: string; label: Key; icon: typeof MapPin; roles?: Role[] };
 const MAIN: NavItem[] = [
   { to: '/', label: 'nav.overview', icon: LayoutCellsLarge },
   { to: '/peta', label: 'nav.map', icon: MapPin },
+  { to: '/prioritas', label: 'nav.priority', icon: BarsDescendingAlignLeft },
   { to: '/data', label: 'nav.data', icon: Database },
 ];
 const ADMIN: NavItem[] = [

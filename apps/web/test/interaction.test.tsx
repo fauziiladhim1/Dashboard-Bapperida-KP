@@ -76,13 +76,24 @@ describe('interaksi lain', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /Unggah Data/ }));
     const dialog = await screen.findByRole('dialog');
-    const zone = within(dialog).getByText('Seret file shapefile (.zip), GeoJSON, atau tabel CSV ke sini').closest('label')!;
+    const zone = within(dialog).getByText('atau seret berkas ke sini').closest('label')!;
     fireEvent.dragOver(zone);
-    expect(within(dialog).getByText('Lepaskan File di Sini')).toBeInTheDocument();
+    expect(within(dialog).getByText('Lepaskan untuk memilih berkas ini')).toBeInTheDocument();
     fireEvent.dragLeave(zone);
     fireEvent.drop(zone, { dataTransfer: { files: [new File(['PK'], 'jalan.zip')] } });
     expect(within(dialog).getByText('jalan.zip')).toBeInTheDocument();
-    expect(within(dialog).getByText('2. Periksa').closest('li')).toHaveAttribute('aria-current', 'step');
+    expect(within(dialog).getByText('1 KB')).toBeInTheDocument(); // berkas < 1 MB ditulis dalam KB
+    expect(within(dialog).getByText('Periksa').closest('li')).toHaveAttribute('aria-current', 'step');
+    // Berkas lain diseret ke baris berkas terpilih = mengganti berkas.
+    const row = within(dialog).getByText('jalan.zip').closest('div')!.parentElement!;
+    fireEvent.dragOver(row);
+    fireEvent.drop(row, { dataTransfer: { files: [new File(['{}'], 'jalan.geojson')] } });
+    expect(within(dialog).getByText('jalan.geojson')).toBeInTheDocument();
+    // Komponen Shapefile lepas digabung jadi satu .zip; input tanpa daftar berkas = berkas dikosongkan.
+    fireEvent.drop(row.closest('.flex-col')!, { dataTransfer: { files: [new File(['a'], 'jalan.shp'), new File(['b'], 'jalan.dbf')] } });
+    expect(await within(dialog).findByText('jalan.zip')).toBeInTheDocument();
+    fireEvent.change(dialog.querySelector('input[type=file]')!, { target: { files: null } });
+    await waitFor(() => expect(within(dialog).queryByText('jalan.zip')).not.toBeInTheDocument());
   });
 
   it('Log: filter rentang tanggal lewat kalender, breadcrumb kembali ke beranda', async () => {
@@ -104,7 +115,9 @@ describe('interaksi lain', () => {
       'GET /layers': LAYERS,
       'GET /stats/kecamatan': [],
       'GET /layers/jalan-kabupaten/features': page([{ id: '1', properties: { nama_ruas: 'A' }, createdAt: '', updatedAt: '2026-11-01T00:00:00Z' }]),
+      'POST /layers/inspect': { geomType: 'Polygon', count: 1, skipped: 0, hasPrj: true, columns: [], types: {}, sample: { type: 'FeatureCollection', features: [] } },
       'POST /layers': ({ body }: { body: object }) => ({ ...LAYERS[6], ...body }),
+      'POST /layers/taman/upload': { count: 1, skipped: 0, hasPrj: true, columns: [], missingFields: [] },
     });
     renderAt('/data');
     const search = await screen.findByRole('searchbox', { name: 'Cari Atribut…' }, { timeout: 5000 });
@@ -122,11 +135,12 @@ describe('interaksi lain', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Layer' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Layer Baru' }));
     const dialog = await screen.findByRole('dialog');
+    await userEvent.upload(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), new File(['{}'], 'taman.geojson'));
     await userEvent.type(within(dialog).getByLabelText('Nama Layer'), 'Taman');
     // #DE533C (dipakai Kondisi Jalan) tidak ditawarkan; biru dipilih dari swatch.
     expect(within(dialog).queryByRole('radio', { name: '#DE533C' })).toBeNull();
     await userEvent.click(within(dialog).getByRole('radio', { name: '#2563EB' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Buat Layer' }));
-    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ style: { color: '#2563EB' } }));
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Buat Layer & Simpan 1 Fitur' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/layers')?.body).toMatchObject({ geomType: 'Polygon', style: { color: '#2563EB' } }));
   });
 });

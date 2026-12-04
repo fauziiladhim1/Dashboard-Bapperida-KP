@@ -346,7 +346,7 @@ function ResizeHandle({ label, span, onSpan, unit }: { label: string; span: Layo
     <span role="slider" tabIndex={0} aria-label={label} aria-valuemin={4} aria-valuemax={12} aria-valuenow={span}
       onKeyDown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); } if (e.key === 'ArrowRight') { e.preventDefault(); step(1); } }}
       onPointerDown={(e) => {
-        if (!unit) return;
+        // `unit` selalu > 0: lebar papan bercadangan 1200 px dan skala pratinjau > 0.
         const el = e.currentTarget; el.setPointerCapture(e.pointerId);
         const x0 = e.clientX, from = span;
         const move = (ev: PointerEvent) => onSpan(snap(from + (ev.clientX - x0) / unit));

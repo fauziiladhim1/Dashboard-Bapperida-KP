@@ -1,7 +1,8 @@
 import { useT } from '@/lib/prefs';
 import { cn } from '@/lib/utils';
 import { ink, squarify, type Part } from './widgets';
-const share = (v: number, total: number) => (total ? Math.round((100 * v) / total) : 0);
+// Total selalu > 0: panel hanya menerima kategori bernilai > 0 (lihat CustomKpiCard).
+const share = (v: number, total: number) => Math.round((100 * v) / total);
 
 /** Batang vertikal (kolom): kategori berurutan kiri ke kanan, tinggi relatif nilai terbesar. */
 export function ColumnBars({ items, format }: { items: Part[]; format: (n: number) => string }) {

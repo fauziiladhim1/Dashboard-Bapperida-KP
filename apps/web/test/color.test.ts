@@ -18,3 +18,12 @@ describe('color (Hex/RGB/HSL/OKLCH)', () => {
     expect(parseColor('rgb(300, 0, 0)')).toBeNull();
   });
 });
+
+describe('color: cabang tepi', () => {
+  it('hue merah, oklch sangat gelap, HSL/OKLCH di luar rentang', () => {
+    expect(colorCodes('#ff0000').hsl).toBe('hsl(0, 100%, 50%)');
+    expect(parseColor('oklch(0 0 0)')).toBe('#000000');
+    expect(parseColor('hsl(10, 120%, 50%)')).toBeNull();
+    expect(parseColor('oklch(150% 0.1 20)')).toBeNull();
+  });
+});

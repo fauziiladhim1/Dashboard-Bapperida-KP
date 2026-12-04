@@ -63,6 +63,7 @@ export function CardStyleDialog({ label, value, texts = {}, foot, choices = [], 
   const defaults: CardStyle = { title: label, foot, ...Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.def])) };
   const [s, setS] = useState<CardStyle>(() => ({ ...value, title: value.title || label, foot: value.foot || foot,
     ...Object.fromEntries((Object.keys(texts) as Slot[]).map((k) => [k, value[k] || texts[k]!.def])) }));
+  // Judul & teks slot selalu terisi (awal dan Kembalikan Bawaan memakai teks bawaan), jadi kolomnya tidak pernah undefined.
   const set = (p: CardStyle) => setS((x) => ({ ...x, ...p }));
   const upload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -112,7 +113,7 @@ export function CardStyleDialog({ label, value, texts = {}, foot, choices = [], 
           <section aria-label={t('style.texts')} className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label htmlFor="card-title">{t('kpi.label')}</Label>
-              <Input id="card-title" maxLength={80} placeholder={label} value={s.title ?? ''} onChange={(e) => set({ title: e.target.value })} />
+              <Input id="card-title" maxLength={80} placeholder={label} value={s.title} onChange={(e) => set({ title: e.target.value })} />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="card-note">{t('style.note')}</Label>
@@ -120,7 +121,7 @@ export function CardStyleDialog({ label, value, texts = {}, foot, choices = [], 
             </div>
 
             {(Object.keys(texts) as Slot[]).map((slot) => <TemplateInput key={slot} id={`card-${slot}`} label={t(`style.slot.${slot}`)}
-              def={texts[slot]!.def} vars={texts[slot]!.vars} value={s[slot] ?? ''} onChange={(v) => set({ [slot]: v })} />)}
+              def={texts[slot]!.def} vars={texts[slot]!.vars} value={s[slot]!} onChange={(v) => set({ [slot]: v })} />)}
 
             {/* Keterangan bawah: petunjuk/sumber/catatan metodologi di dasar kartu (mis. catatan InaRISK di kartu bahaya). */}
             <div className="flex flex-col gap-2">

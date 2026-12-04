@@ -15,6 +15,7 @@ const load = {
   auth: () => import('@/features/auth/AuthPage'),
   overview: () => import('@/features/overview/OverviewPage'),
   peta: () => import('@/features/peta/PetaPage'),
+  prioritas: () => import('@/features/prioritas/PrioritasPage'),
   data: () => import('@/features/data/DataPage'),
   users: () => import('@/features/users/UsersPage'),
   audit: () => import('@/features/audit/AuditPage'),
@@ -23,13 +24,14 @@ const load = {
 const AuthPage = lazy(load.auth);
 const OverviewPage = lazy(load.overview);
 const PetaPage = lazy(load.peta);
+const PrioritasPage = lazy(load.prioritas);
 const DataPage = lazy(load.data);
 const UsersPage = lazy(load.users);
 const AuditPage = lazy(load.audit);
 const AccountPage = lazy(load.account);
 
 const BY_SEGMENT: Record<string, () => Promise<unknown>> = {
-  '': load.overview, peta: load.peta, data: load.data, pengguna: load.users, log: load.audit, akun: load.account,
+  '': load.overview, peta: load.peta, prioritas: load.prioritas, data: load.data, pengguna: load.users, log: load.audit, akun: load.account,
   login: load.auth, register: load.auth,
 };
 /**
@@ -94,6 +96,7 @@ export function AppRoutes() {
         <Route element={<Protected />}>
           <Route index element={<OverviewPage />} />
           <Route path="peta" element={<PetaPage />} />
+          <Route path="prioritas" element={<PrioritasPage />} />
           <Route path="data/:slug?" element={<DataPage />} />
           <Route path="pengguna" element={<RequireRole roles={['superadmin']}><UsersPage /></RequireRole>} />
           <Route path="log" element={<RequireRole roles={['superadmin', 'editor']}><AuditPage /></RequireRole>} />

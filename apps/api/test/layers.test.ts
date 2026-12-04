@@ -18,7 +18,7 @@ describe('db', () => {
     await sql`DROP DATABASE IF EXISTS sipwil_migrate_test`;
     await sql`CREATE DATABASE sipwil_migrate_test`;
     const fresh = createDb(env.DATABASE_URL.replace(/\/\w+$/, '/sipwil_migrate_test'), 1);
-    expect(await migrate(fresh)).toEqual(['001_init.sql', '002_tabular.sql', '003_media_meta.sql', '004_password_changed.sql', '005_feature_measures.sql', '006_kemiskinan_layer.sql', '007_kemiskinan_satu_layer.sql', '008_titik_tanpa_status.sql', '009_sumber_pariwisata.sql', '010_hapus_kawasan_pariwisata.sql', '011_jalan_kabupaten.sql', '012_ruas_kondisi.sql', '013_jalan_snap.sql', '014_hapus_rbi_status_tanah.sql', '015_tahun_data.sql', '016_zona_bahaya.sql', '017_taxiway.sql', '018_sync_tahun.sql', '019_kpi.sql', '020_bersih_data.sql', '021_kpi_chart.sql', '022_hapus_nip.sql', '023_ringkasan_layout.sql', '024_kpi_agregasi.sql', '025_soft_delete.sql', '026_tampilan_awal_dan_huruf.sql', '027_analyze_statistik.sql', '028_pengaturan.sql', '029_pengaturan_selesai.sql', '030_kpi_grafik_kedua.sql', '031_kpi_chart_panel.sql', '032_kondisi_manual.sql', '033_ruas_nomor.sql', '034_wilayah_srs_geopark.sql', '035_ruas_props_indeks.sql', '036_tutupan_duplikat.sql', '037_layer_metadata.sql']);
+    expect(await migrate(fresh)).toEqual(['001_init.sql', '002_tabular.sql', '003_media_meta.sql', '004_password_changed.sql', '005_feature_measures.sql', '006_kemiskinan_layer.sql', '007_kemiskinan_satu_layer.sql', '008_titik_tanpa_status.sql', '009_sumber_pariwisata.sql', '010_hapus_kawasan_pariwisata.sql', '011_jalan_kabupaten.sql', '012_ruas_kondisi.sql', '013_jalan_snap.sql', '014_hapus_rbi_status_tanah.sql', '015_tahun_data.sql', '016_zona_bahaya.sql', '017_taxiway.sql', '018_sync_tahun.sql', '019_kpi.sql', '020_bersih_data.sql', '021_kpi_chart.sql', '022_hapus_nip.sql', '023_ringkasan_layout.sql', '024_kpi_agregasi.sql', '025_soft_delete.sql', '026_tampilan_awal_dan_huruf.sql', '027_analyze_statistik.sql', '028_pengaturan.sql', '029_pengaturan_selesai.sql', '030_kpi_grafik_kedua.sql', '031_kpi_chart_panel.sql', '032_kondisi_manual.sql', '033_ruas_nomor.sql', '034_wilayah_srs_geopark.sql', '035_ruas_props_indeks.sql', '036_tutupan_duplikat.sql', '037_layer_metadata.sql', '038_updated_at_otomatis.sql', '039_kumuh_titik.sql', '040_ruas_ke_layer.sql', '041_inarisk_cache.sql', '042_hapus_km_kondisi.sql', '043_hapus_tahun_survei.sql', '044_audit_data.sql']);
     await fresh.end();
     await sql`DROP DATABASE sipwil_migrate_test`;
   });
@@ -172,6 +172,28 @@ describe('layers', () => {
     // Kembali ke Teks selalu boleh.
     await set({ umur: { type: 'text' }, kelas: { type: 'text' } }).expect(200);
 
+    const admin = await loginAs('superadmin');
+    await admin.agent.delete(`${API}/layers/${l.id}`).expect(204);
+  });
+
+  it('Pilihan tanpa opsi; field warna bertingkat dijaga; layer tak ada = 404', async () => {
+    const { agent } = await loginAs('editor');
+    const fields = [{ key: 'kelas', label: 'Kelas', type: 'select' }, { key: 'jenis', label: 'Jenis', type: 'text' }, { key: 'jumlah', label: 'Jumlah', type: 'number' }];
+    const steps = { field: 'jumlah', stops: [{ min: 0, label: '0+', color: '#13579b' }] };
+    const l = (await agent.post(`${API}/layers`).send({ ...newLayer, slug: 'uji-opsi', fields, style: { color: '#13579b', steps } }).expect(201)).body;
+    await agent.post(`${API}/layers/uji-opsi/features`).send({ properties: { jenis: 'SD' }, geometry: { type: 'Point', coordinates: [110.16, -7.86] } }).expect(201);
+    // Field Pilihan lama tanpa opsi (dan tanpa data) boleh diberi opsi.
+    await agent.patch(`${API}/layers/${l.id}`).send({ fields: [{ ...fields[0], options: ['A'] }, fields[1], fields[2]] }).expect(200);
+    // Teks berisi data -> Pilihan tanpa opsi: semua nilai data tidak ada di opsi.
+    expect((await agent.patch(`${API}/layers/${l.id}`).send({ fields: [fields[0], { ...fields[1], type: 'select' }, fields[2]] }).expect(400)).body.error)
+      .toMatch(/jenis: nilai di data belum ada di opsi \(SD\)/);
+    expect((await agent.patch(`${API}/layers/${l.id}`).send({ fields: [fields[0], fields[1]] }).expect(400)).body.error).toMatch(/jumlah: warna bertingkat/);
+    // Field yang menjadi saringan layer turunan juga dijaga.
+    await upsertLayer(sql, { slug: 'uji-opsi-turunan', name: 'Uji Turunan', category: 'Tes', geomType: 'Point', style: { color: '#000000' }, fields: [],
+      source: 'uji-opsi', filter: { field: 'jenis', values: ['SD'] } }, 998);
+    expect((await agent.patch(`${API}/layers/${l.id}`).send({ fields: [fields[0], fields[2]] }).expect(400)).body.error).toMatch(/jenis: filter layer Uji Turunan/);
+    await sql`DELETE FROM layers WHERE slug = 'uji-opsi-turunan'`;
+    await agent.patch(`${API}/layers/999999`).send({ fields }).expect(404);
     const admin = await loginAs('superadmin');
     await admin.agent.delete(`${API}/layers/${l.id}`).expect(204);
   });

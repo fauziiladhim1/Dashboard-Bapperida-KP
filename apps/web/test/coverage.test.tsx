@@ -586,7 +586,7 @@ describe('Grafik: tooltip & kasus tepi', () => {
       { tahun: 2026, miskin: 100, jalanKm: 12, jalanRusakKm: 3 },
     ];
     inRouter(<TimeSeries points={points} />);
-    hoverAt(60);
+    hoverAt(90);
     await waitFor(() => expect(tooltip()).toContain('2024'));
     expect(tooltip()).not.toContain('dibanding');
     hoverAt(300);
@@ -595,7 +595,7 @@ describe('Grafik: tooltip & kasus tepi', () => {
     const area = document.querySelector('.recharts-area-area');
     if (area) fireEvent.mouseEnter(area);
     await choose(/Analisis/, 'Ruas Jalan');
-    hoverAt(60);
+    hoverAt(90);
     hoverAt(560);
     await waitFor(() => expect(tooltip()).toMatch(/\+3 dibanding 2024/)); // jalan rusak 0 -> 3: tanpa persen
   });

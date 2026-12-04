@@ -150,7 +150,7 @@ describe('KPI kustom', () => {
       sort: 'asc', topN: 5,
     }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  }, 40_000);
+  }, 90_000); // ponytail: ~35 dtk tanpa coverage, >40 dtk dengan instrumentasi coverage di suite penuh; pecah tes ini bila terus melambat.
 
   it('gagal hapus KPI: galat tampil, kartu tetap', async () => {
     mockApi({ 'GET /auth/me': { user: user('editor') }, 'GET /layers': LAYERS, ...BASE, 'GET /kpi': [KPIS[3]], 'DELETE /kpi/4': reply(500, { error: 'Gagal hapus' }) });
@@ -276,7 +276,7 @@ describe('KPI kustom: min/maks, urutan, duplikat, seret field ke rak', () => {
     await choose('Layer Data', 'PJU');
     await userEvent.click(screen.getByRole('button', { name: 'kondisi' }));
     expect(screen.getByText('kondisi', { selector: 'span' })).toBeInTheDocument();
-  }, 30_000);
+  }, 90_000); // banyak seret-lepas; dengan coverage di suite penuh bisa lewat 30 dtk
 });
 
 describe('Tata letak Ringkasan: lebar, seret, urungkan/ulangi, gagal simpan', () => {

@@ -4,10 +4,10 @@ import { useMap } from '@/components/ui/map';
 import { topFeature } from '@/components/map/MapHover';
 
 /**
- * Raster bahaya InaRISK BNPB, diambil langsung dari ImageServer BNPB per tile (bukan salinan di database), jadi peta
- * selalu menampilkan versi yang sedang dilayani BNPB. Tile dipotong ke batas wilayah (kabupaten atau kecamatan terpilih).
+ * Raster bahaya InaRISK BNPB lewat proxy API (`/tiles/inarisk`): tiap tile disalin ke database dan diperbarui otomatis
+ * tiap 30 hari, jadi peta tetap tampil saat server BNPB mati. Tile dipotong ke batas wilayah (kabupaten atau kecamatan terpilih).
  */
-const BASE = 'https://gis.bnpb.go.id/server/rest/services/inarisk';
+const BASE = '/api/v1/tiles/inarisk';
 const PROTO = 'inarisk';
 /** Id sumber raster; VectorLayers memakainya untuk pemberitahuan "memuat data". */
 export const HAZARD_SRC = 'hazard-raster';
@@ -49,8 +49,7 @@ let registered = false;
 // ponytail: tile 256 px tanpa cache sendiri; cache HTTP browser cukup.
 const loadTile = async ({ url }: { url: string }, abort: AbortController) => {
   const [service, bbox] = url.slice(PROTO.length + 3).split('/') as [string, string];
-  const qs = new URLSearchParams({ bbox, bboxSR: '3857', imageSR: '3857', size: `${SIZE},${SIZE}`, format: 'png32', transparent: 'true', f: 'image' });
-  const res = await fetch(`${BASE}/${service}/ImageServer/exportImage?${qs}`, { signal: abort.signal });
+  const res = await fetch(`${BASE}/${service}/tile?${new URLSearchParams({ bbox })}`, { signal: abort.signal });
   if (!res.ok) throw new Error(`InaRISK ${res.status}`);
   const img = await createImageBitmap(await res.blob());
   const [x0, y0, x1, y1] = bbox.split(',').map(Number) as [number, number, number, number];
@@ -71,11 +70,7 @@ const loadTile = async ({ url }: { url: string }, abort: AbortController) => {
 
 /** Nilai indeks bahaya (0–1) di satu titik; null = tanpa data. */
 export const identify = async (service: string, lng: number, lat: number) => {
-  const qs = new URLSearchParams({
-    geometry: JSON.stringify({ x: lng, y: lat, spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryPoint',
-    returnGeometry: 'false', returnCatalogItems: 'false', f: 'json',
-  });
-  const res = await fetch(`${BASE}/${service}/ImageServer/identify?${qs}`);
+  const res = await fetch(`${BASE}/${service}/identify?${new URLSearchParams({ lng: String(lng), lat: String(lat) })}`);
   if (!res.ok) throw new Error(`InaRISK ${res.status}`);
   const v = Number(((await res.json()) as { value?: string }).value);
   return Number.isFinite(v) && v >= 0 ? Math.min(v, 1) : null;
@@ -105,8 +100,8 @@ export function HazardRaster({ service, opacity, boundary, onPick }: Props) {
         type: 'raster', tiles: [`${PROTO}://${service}/{bbox-epsg-3857}`], tileSize: SIZE,
         bounds: [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)], attribution: 'InaRISK BNPB',
       });
-      // Di bawah layer data (vector tile `src-*`) agar jalan/titik tetap terbaca di atas raster.
-      const before = map.getStyle().layers.find((l) => 'source' in l && String(l.source).startsWith('src-'))?.id;
+      // Di bawah layer data (vector tile `src-*`) & overlay analisis (`exposure-*`) agar tetap terbaca di atas raster.
+      const before = map.getStyle().layers.find((l) => 'source' in l && /^(src|exposure)-/.test(String(l.source)))?.id;
       map.addLayer({ id: SRC, type: 'raster', source: SRC, paint: { 'raster-opacity': opacity } }, before);
     });
     const onClick = (e: MapMouseEvent) => {

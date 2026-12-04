@@ -10,3 +10,7 @@ it('gmapsUrl: nama hanya untuk tempat terdaftar (titik wisata), selain itu koord
   expect(searchByName({ geomType: 'Polygon', category: 'Pariwisata' })).toBe(false);
   expect(searchByName({ geomType: 'Point', category: 'Infrastruktur' })).toBe(false);
 });
+
+it('gmapsUrl: tanpa nama dan koordinat = cari Kulon Progo', () => {
+  expect(new URL(gmapsUrl({})).searchParams.get('query')).toBe('Kulon Progo');
+});

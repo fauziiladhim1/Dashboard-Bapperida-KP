@@ -79,12 +79,11 @@ describe('Peta: popup ruas & layer bertingkat', () => {
     { key: 'kondisi', label: 'Kondisi', type: 'select' as const, options: ['Baik', 'Rusak Berat'] },
   ] };
 
-  it('ruas SK: tanpa grafik kondisi; Panjang resmi di baris pertama, tahun survei, kapanewon paling bawah; sumber data', async () => {
-    show(ruas, { nama_ruas: 'Bendo - Bolon', kapanewon: 'Kalibawang', kecamatan: 'Kalibawang', panjang_km: 1.234, lebar_km: 0.005, kondisi: 'Rusak Berat', rusak_berat_km: 1.25, baik_km: 0.5, tahun_survei: 2025 });
+  it('ruas SK: tanpa grafik kondisi; Panjang resmi di baris pertama, Tahun Data, kapanewon paling bawah; sumber data', async () => {
+    show(ruas, { nama_ruas: 'Bendo - Bolon', kapanewon: 'Kalibawang', kecamatan: 'Kalibawang', panjang_km: 1.234, lebar_km: 0.005, kondisi: 'Rusak Berat', rusak_berat_km: 1.25, baik_km: 0.5 });
     expect(await screen.findByText('1,23 km')).toBeInTheDocument();
     const labels = screen.getAllByRole('term').map((d) => d.textContent);
-    expect(labels).toEqual(['Kondisi', 'Panjang', 'Tahun Data', 'Tahun survei', 'Lebar', 'Kapanewon']);
-    expect(screen.getByText('2025')).toBeInTheDocument();
+    expect(labels).toEqual(['Kondisi', 'Panjang', 'Tahun Data', 'Lebar', 'Kapanewon']);
     expect(screen.getByText('0,01 km')).toBeInTheDocument();
     expect(screen.queryByText(/km disurvei|Kondisi survei/)).not.toBeInTheDocument();
     expect(screen.queryByText('1,25 km')).not.toBeInTheDocument(); // km per kondisi tidak di popup
@@ -107,5 +106,28 @@ describe('Peta: popup ruas & layer bertingkat', () => {
     show(miskin, { kalurahan: 'Banjararum', jumlah: 1633, tahun: 2024 });
     expect(await screen.findByText('1.633 (Sangat tinggi)')).toBeInTheDocument();
     expect(screen.getByText('2024')).toBeInTheDocument();
+  });
+});
+
+describe('Peta: popup tambahan', () => {
+  const show = (layer: Layer, properties: Record<string, unknown>) => {
+    mockApi({ 'GET /auth/me': { user: user('viewer') }, 'GET /features/9': { type: 'Feature', id: '9', media: [], properties, updatedAt: '2026-11-11T06:46:15.056Z' } });
+    return render(<QueryClientProvider client={createQueryClient()}><PrefsProvider><MemoryRouter>
+      <FeaturePopup selected={{ id: '9', layer, lng: 110.5, lat: -7.5 }} onClose={vi.fn()} />
+    </MemoryRouter></PrefsProvider></QueryClientProvider>);
+  };
+
+  it('urgensi tampil bila kelas tidak tampil; baris popup tambahan dengan atribut kosong = –', async () => {
+    const layer: Layer = { ...LAYERS[4]!, style: { color: '#EAB308', popupLines: ['Kode {kode}, daya {daya_watt}'] },
+      fields: [...LAYERS[4]!.fields, { key: 'kondisi', label: 'Kondisi', type: 'select', options: ['Baik', 'Rusak Berat'] }] };
+    show(layer, { kode: 'A', daya_watt: null, kondisi: 'Rusak Berat' });
+    expect(await screen.findByText('Kode A, daya –')).toBeInTheDocument();
+    expect(screen.getByText('Urgensi')).toBeInTheDocument();
+  });
+
+  it('arti kelas (classInfo) di bawah baris kelas', async () => {
+    const layer: Layer = { ...LAYERS[4]!, style: { color: '#EAB308', classField: 'kondisi', classInfo: { Mati: 'Lampu tidak menyala, lapor Dishub' } } };
+    show(layer, { kode: 'A', kondisi: 'Mati' });
+    expect(await screen.findByText('Lampu tidak menyala, lapor Dishub')).toBeInTheDocument();
   });
 });

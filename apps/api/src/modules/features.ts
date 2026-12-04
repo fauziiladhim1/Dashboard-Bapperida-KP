@@ -11,7 +11,7 @@ import { removeFiles, takeMedia } from '../lib/media.js';
 import { audit } from './audit.js';
 import { assertWritable, getLayer, layerScope, type Layer } from './layers.js';
 import { getSetting, type Settings } from './settings.js';
-import { featuresSrc, JALAN_SLUG } from './tabular.js';
+import { featuresSrc } from './tabular.js';
 
 type Props = z.infer<typeof propertiesSchema>;
 
@@ -69,9 +69,6 @@ const assertDrawable = async (sql: Sql, layer: Layer, geometry: Geometry) => {
 };
 
 /** Validasi atribut terhadap skema field layer. Atribut tambahan dari SHP tetap disimpan. */
-/** Kelas yang boleh dipilih tangan untuk ruas SK (Belum Disurvei hanya hasil hitung). */
-export const KONDISI_MANUAL = ['Baik', 'Sedang', 'Rusak Ringan', 'Rusak Berat'];
-
 export const validateProperties = (layer: Layer, props: Props, partial = false): Props => {
   const errors: string[] = [];
   for (const f of layer.fields) {
@@ -85,11 +82,6 @@ export const validateProperties = (layer: Layer, props: Props, partial = false):
     }
     const err = valueError(f, v);
     if (err) errors.push(err);
-  }
-  // Kondisi manual ruas SK (migrasi 032) bukan field layer: dicek di sini agar nilai di luar kelas kondisi ditolak.
-  const manual = props.kondisi_manual;
-  if (layer.slug === JALAN_SLUG && manual !== undefined && manual !== null && manual !== '' && !KONDISI_MANUAL.includes(String(manual))) {
-    errors.push(`kondisi_manual harus salah satu: ${KONDISI_MANUAL.join(', ')}`);
   }
   if (errors.length) throw new HttpError(400, errors.join('; '));
   return props;
@@ -148,8 +140,6 @@ export const dbfProps = (rows: Props[]): Props[] => {
 const write = (res: Response, chunk: string) =>
   res.write(chunk) ? Promise.resolve() : new Promise<void>((resolve) => res.once('drain', resolve));
 
-/** Atribut ruas SK yang diturunkan dari tabel survei (ruas_props); tidak pernah disimpan ke fitur. */
-const DERIVED = ['kondisi', 'kondisi_survei', 'baik_km', 'sedang_km', 'rusak_ringan_km', 'rusak_berat_km', 'tahun_survei'];
 /**
  * Kembalikan satu perubahan atribut (entri log `update`) ke nilai sebelumnya. Hanya kunci yang diubah perubahan itu
  * (ada di `after` dan berbeda dari `before`); kunci yang sejak itu diubah lagi tidak ditimpa (dilaporkan `conflicts`).
@@ -172,13 +162,11 @@ export const revertProps = (current: Props, before: Props, after: Props) => {
   return { next, changed, conflicts };
 };
 
-const ownProps = (slug: string, p: Props): Props => (slug === JALAN_SLUG ? Object.fromEntries(Object.entries(p).filter(([k]) => !DERIVED.includes(k))) : p);
-
-/** `tahun`: kondisi ruas SK dari survei terakhir <= tahun (tanpa tahun = survei terbaru). */
-const loadFeature = async (sql: Sql, id: number, tahun?: number) => {
+// ponytail: `tahun` tidak lagi mengubah isi fitur (kondisi ruas tersimpan sejak migrasi 042); tetap diterima dari klien.
+const loadFeature = async (sql: Sql, id: number, _tahun?: number) => {
   const [feature] = await sql<{ id: string; layerId: number; slug: string; properties: Props; geometry: Geometry; areaHa: number | null; lengthKm: number | null; tahunData: number; createdAt: Date; updatedAt: Date; updatedByName: string | null }[]>`
     SELECT f.id, f.layer_id, l.slug,
-      CASE WHEN l.slug = ${JALAN_SLUG} THEN ruas_props(f.properties, ${tahun ?? null}::int) ELSE f.properties END AS properties,
+      f.properties,
       ST_AsGeoJSON(f.geom, 7)::json AS geometry,
       CASE WHEN GeometryType(f.geom) LIKE '%POLYGON' THEN ST_Area(f.geom::geography) / 1e4 END AS area_ha,
       CASE WHEN GeometryType(f.geom) LIKE '%LINESTRING' THEN ST_Length(f.geom::geography) / 1000 END AS length_km,
@@ -226,13 +214,11 @@ export const urgencyCte = (sql: Sql, rules: Settings['urgensi']) => {
       WITH l AS MATERIALIZED (
         SELECT id, slug, name, ${join(has, sql`, `)}
         FROM layers WHERE source_layer_id IS NULL AND slug <> ${ADMIN_LAYER}
-      -- f MATERIALIZED: ruas_props dipanggil sekali per ruas; bila di-inline, tiap rujukan p di bawah memanggilnya ulang.
       ), f AS MATERIALIZED (
         SELECT f.id, l.slug, l.name AS layer, f.updated_at, ${sql.unsafe(rules.aturan.map((_r, i) => `l.h${i}`).join(', '))},
-          -- Ruas SK: kondisi dari survei terbaru (ruas_props), sama dengan tabel Data & peta.
-          CASE WHEN l.slug = ${JALAN_SLUG} THEN ruas_props(f.properties, NULL::int) ELSE f.properties END AS p
+          f.properties AS p
         FROM features f JOIN l ON l.id = f.layer_id
-        -- Saring dini (sebelum ruas_props & regex): hanya layer yang punya field aturan, atau fitur yang punya
+        -- Saring dini (sebelum regex): hanya layer yang punya field aturan, atau fitur yang punya
         -- urgensi/keputusan manual. Layer besar tanpa status (tutupan lahan, pola ruang) tidak ikut dihitung.
         WHERE ${join(anyField, sql` `)} f.properties ?| array['urgensi', 'keputusan', 'catatan_keputusan']
       ), u AS (
@@ -407,7 +393,7 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
     const layer = await getLayer(sql, req.params.slug);
     assertWritable(layer);
     const { properties: raw, geometry, tahunData: tahun } = createSchema.parse(req.body);
-    const properties = ownProps(layer.slug, raw);
+    const properties = raw;
     validateProperties(layer, properties);
     await assertDrawable(sql, layer, geometry);
     const [row] = await sql<{ id: string }[]>`
@@ -425,7 +411,7 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
     const body = updateSchema.parse(req.body);
     const current = await loadFeature(sql, id);
     const layer = await getLayer(sql, current.slug);
-    const properties = body.properties ? validateProperties(layer, ownProps(layer.slug, { ...current.properties, ...body.properties })) : undefined;
+    const properties = body.properties ? validateProperties(layer, { ...current.properties, ...body.properties }) : undefined;
     if (body.geometry) await assertDrawable(sql, layer, body.geometry);
     const { count } = await sql`
       UPDATE features SET
@@ -451,7 +437,7 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
     const TRASH: Record<string, 'trash' | 'restore'> = { create: 'trash', restore: 'trash', 'bulk-restore': 'trash', delete: 'restore', 'bulk-delete': 'restore' };
     const op = log && TRASH[log.action];
     if (op) {
-      const ids = log.detail?.ids ?? (log.entityId ? [Number(log.entityId)] : []);
+      const ids = log.detail?.ids ?? [Number(log.entityId)]; // entityId null -> id 0 -> tidak ada baris -> 409
       const rows = await sql<{ id: string; layerId: number; properties: Props }[]>`
         UPDATE features_all SET deleted_at = ${op === 'trash' ? sql`now()` : sql`NULL`}, deleted_by = ${op === 'trash' ? req.user!.id : null}::int
         WHERE id = ANY(${ids}::bigint[]) AND deleted_at IS ${op === 'trash' ? sql`NULL` : sql`NOT NULL`} RETURNING id, layer_id, properties`;
@@ -469,7 +455,7 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
     const current = await loadFeature(sql, id);
     const layer = await getLayer(sql, current.slug);
     assertWritable(layer);
-    const own = ownProps(layer.slug, current.properties);
+    const own = current.properties;
     const { next, changed, conflicts } = revertProps(own, log.detail.before, log.detail.after);
     if (!changed) throw new HttpError(409, conflicts.length ? `Atribut ${conflicts.join(', ')} sudah diubah lagi sejak itu; ubah manual` : 'Tidak ada yang perlu dikembalikan');
     const properties = validateProperties(layer, next);

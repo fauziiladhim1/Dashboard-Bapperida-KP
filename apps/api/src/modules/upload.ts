@@ -270,6 +270,20 @@ export const applyMap = (features: ShpFeature[], map: Record<string, string>, la
   }
 };
 
+const UPLOAD_EXT = /\.(zip|geojson|json|csv)$/i;
+
+/** Baca berkas unggahan (SHP .zip, GeoJSON, CSV) jadi fitur; `empty` = pesan galat bila tak ada fitur bergeometri. */
+const readUpload = async (sql: Sql, file: Express.Multer.File) => {
+  const csv = /\.csv$/i.test(file.originalname);
+  const geojson = !csv && !/\.zip$/i.test(file.originalname);
+  // CSV & GeoJSON selalu WGS84 (lintang/bujur atau WKT EPSG:4326): tidak ada .prj yang perlu diperiksa.
+  const { hasPrj } = geojson || csv ? { hasPrj: true } : await inspectZip(file.buffer);
+  const features = csv ? await csvFeatures(sql, file.buffer) : geojson ? parseGeoJson(file.buffer) : ((await shp(file.buffer).catch(() => {
+    throw new HttpError(400, 'Shapefile tidak dapat dibaca');
+  })) as { features: ShpFeature[] }).features;
+  return { features, hasPrj, empty: csv ? 'CSV tidak berisi baris bergeometri' : geojson ? 'GeoJSON tidak berisi fitur' : 'Shapefile tidak berisi fitur' };
+};
+
 const uploadQuery = z.object({
   mode: z.enum(['append', 'replace']).default('append'),
   dryRun: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
@@ -289,24 +303,41 @@ export const uploadRouter = (sql: Sql, uploadDir: string): Router => {
   const editor = requireRole(...EDITORS);
 
   // Shapefile (.zip), GeoJSON (.geojson/.json), atau tabel CSV; setelah dibaca semuanya lewat validasi & simpan yang sama.
-  router.post('/layers/:slug/upload', editor, memory(50, /\.(zip|geojson|json|csv)$/i), async (req, res) => {
+  // Berkas untuk layer baru: tipe geometri & kolom dibaca dari berkas (tanpa layer tujuan), jadi form Layer Baru bisa
+  // mengisi skema otomatis. Fitur disimpan sesudahnya lewat /layers/:slug/upload ke layer yang baru dibuat.
+  router.post('/layers/inspect', editor, memory(50, UPLOAD_EXT), async (req, res) => {
+    const file = requireFile(req.file);
+    const { features, hasPrj, empty } = await readUpload(sql, file);
+    const first = features.find((f) => f.geometry);
+    if (!first) throw new HttpError(400, empty);
+    const geomType = baseGeomType((first.geometry as { type: string }).type);
+    const { valid, errors, skipped } = normalizeFeatures(features, geomType);
+    if (errors.length) throw new HttpError(400, `${errors.length} fitur tidak valid. ${errors.slice(0, 5).join('; ')}`);
+    const columns = [...new Set(valid.flatMap((f) => Object.keys(f.properties)))];
+    // Kolom = angka bila semua nilai terisinya angka (DBF/CSV sering menyimpan angka sebagai teks). Desimal berkoma
+    // tetap teks: validasi field angka hanya menerima titik, jadi tebakan angka di situ membuat simpan gagal.
+    const isNum = (v: unknown) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()));
+    const types = Object.fromEntries(columns.map((c) => {
+      const vals = valid.map((f) => f.properties[c]).filter((v) => v !== null && v !== undefined && v !== '');
+      return [c, vals.length && vals.every(isNum) ? 'number' : 'text'];
+    }));
+    res.json({ geomType, count: valid.length, skipped, hasPrj, columns, types,
+      sample: { type: 'FeatureCollection', features: valid.slice(0, 300).map((f) => ({ type: 'Feature', ...f })) } });
+  });
+
+  router.post('/layers/:slug/upload', editor, memory(50, UPLOAD_EXT), async (req, res) => {
     const layer = await getLayer(sql, req.params.slug);
     assertWritable(layer);
     const { mode, dryRun, tahun, map } = uploadQuery.parse(req.query);
     const file = requireFile(req.file);
-    const csv = /\.csv$/i.test(file.originalname);
-    const geojson = !csv && !/\.zip$/i.test(file.originalname);
-    // CSV & GeoJSON selalu WGS84 (lintang/bujur atau WKT EPSG:4326): tidak ada .prj yang perlu diperiksa.
-    const { hasPrj } = geojson || csv ? { hasPrj: true } : await inspectZip(file.buffer);
-    const parsed = csv ? { features: await csvFeatures(sql, file.buffer) } : geojson ? { features: parseGeoJson(file.buffer) } : (await shp(file.buffer).catch(() => {
-      throw new HttpError(400, 'Shapefile tidak dapat dibaca');
-    })) as { features: ShpFeature[] };
+    const { features, hasPrj, empty } = await readUpload(sql, file);
+    const parsed = { features };
     // SHP SK mentah (kolom Nama_Ruas, Panjang, ...) dipetakan ke atribut layer, sama seperti skrip import.
     if (layer.slug === JALAN_SLUG) for (const f of parsed.features) if (f.properties && 'Nama_Ruas' in f.properties) f.properties = parseRuasSk(f.properties);
     if (map) applyMap(parsed.features, map, layer);
     const { valid, errors, skipped } = normalizeFeatures(parsed.features, layer.geomType, layer);
     if (errors.length) throw new HttpError(400, `${errors.length} fitur tidak valid. ${errors.slice(0, 5).join('; ')}`);
-    if (!valid.length) throw new HttpError(400, csv ? 'CSV tidak berisi baris bergeometri' : geojson ? 'GeoJSON tidak berisi fitur' : 'Shapefile tidak berisi fitur');
+    if (!valid.length) throw new HttpError(400, empty);
 
     const columns = Object.keys(valid[0]!.properties);
     const summary = { count: valid.length, skipped, hasPrj, columns, missingFields: layer.fields.map((f) => f.key).filter((k) => !columns.includes(k)) };

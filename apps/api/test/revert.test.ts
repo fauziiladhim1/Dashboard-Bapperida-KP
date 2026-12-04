@@ -29,6 +29,18 @@ describe('kembalikan perubahan atribut (urungkan/ulangi)', () => {
     const [login] = await sql<{ id: string }[]>`SELECT id FROM audit_logs WHERE entity = 'user' LIMIT 1`;
     await editor.post(`${API}/features/revert/${login!.id}`).expect(400);
   });
+
+  it('atribut yang sudah diubah lagi tidak ditimpa; entri tanpa perubahan ditolak', async () => {
+    const pt = { type: 'Point', coordinates: [110.16, -7.86] };
+    const { body } = await editor.post(`${API}/layers/pju/features`).send({ properties: { nama: 'Tes Konflik', jenis_lampu: 'HPL' }, geometry: pt }).expect(201);
+    const set = (jenis_lampu: string) => editor.patch(`${API}/features/${body.id}`).send({ properties: { nama: 'Tes Konflik', jenis_lampu } }).expect(200);
+    await set('LED');
+    const first = await lastLog(body.id);
+    await set('SON-T');
+    expect((await editor.post(`${API}/features/revert/${first}`).expect(409)).body.error).toMatch(/jenis_lampu sudah diubah lagi/);
+    await set('SON-T');
+    expect((await editor.post(`${API}/features/revert/${await lastLog(body.id)}`).expect(409)).body.error).toBe('Tidak ada yang perlu dikembalikan');
+  });
 });
 
 describe('batalkan tambah/hapus fitur dari log', () => {
@@ -44,9 +56,26 @@ describe('batalkan tambah/hapus fitur dari log', () => {
     await editor.delete(`${API}/features/${b}`).expect(204);
     await editor.post(`${API}/features/revert/${await logOf('delete', b)}`).expect(200);
     await editor.get(`${API}/features/${b}`).expect(200);
+    expect((await editor.post(`${API}/features/revert/${await logOf('delete', b)}`).expect(409)).body.error).toMatch(/sudah dipulihkan/);
     const bd = await editor.post(`${API}/layers/pju/features/bulk-delete`).send({ ids: [Number(b)] });
     expect(bd.body).toEqual({ deleted: 1 });
     expect((await editor.post(`${API}/features/revert/${await logOf('bulk-delete')}`).expect(200)).body.count).toBe(1);
     await editor.get(`${API}/features/${b}`).expect(200);
+  });
+});
+
+describe('tanggal diperbarui fitur', () => {
+  it('naik setiap atribut/geometri berubah lewat jalur mana pun (SQL langsung); kolom lain tidak menaikkannya', async () => {
+    const { body } = await editor.post(`${API}/layers/pju/features`).send({ properties: { nama: 'Tes Tanggal', jenis_lampu: 'LED' }, geometry: { type: 'Point', coordinates: [110.16, -7.86] } }).expect(201);
+    const at = async () => (await sql<{ t: Date }[]>`SELECT updated_at AS t FROM features_all WHERE id = ${body.id}`)[0]!.t.getTime();
+    await sql`UPDATE features_all SET updated_at = now() - interval '1 day' WHERE id = ${body.id}`;
+    const old = await at();
+    await sql`UPDATE features_all SET tahun_data = 2020 WHERE id = ${body.id}`;
+    expect(await at()).toBe(old);
+    await sql`UPDATE features_all SET properties = properties || '{"keterangan": "perbaikan data"}' WHERE id = ${body.id}`;
+    expect(await at()).toBeGreaterThan(old);
+    await sql`UPDATE features_all SET updated_at = now() - interval '1 day' WHERE id = ${body.id}`;
+    await sql`UPDATE features_all SET geom = ST_Multi(ST_GeomFromText('POINT(110.17 -7.87)', 4326)) WHERE id = ${body.id}`;
+    expect(await at()).toBeGreaterThan(old);
   });
 });

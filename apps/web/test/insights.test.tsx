@@ -28,6 +28,22 @@ describe('kartu keterpaparan bahaya', () => {
     expect(screen.queryByRole('rowheader', { name: 'Multi-Bahaya' })).not.toBeInTheDocument();
   });
 
+  it('transparansi: angka terpapar disertai "dari N (p%)" dari total objek sejenis di wilayah', async () => {
+    const total = { sekolah: 400, faskes: 50, wisata: 0, jalanKm: 1000, permukimanHa: 20000 };
+    mockApi({ 'GET /stats/exposure': [
+      { jenis: 'Multi-Bahaya', sekolah: 100, faskes: 1, wisata: 0, jalanKm: 250, permukimanHa: 1000, total },
+      { jenis: 'Banjir', sekolah: 40, faskes: 0, wisata: 0, jalanKm: 0, permukimanHa: 0, total },
+    ] });
+    wrap(<HazardExposure />);
+    expect(await screen.findByText('dari 400 (25%)')).toBeInTheDocument();
+    expect(screen.getByText('dari 1.000 km (25%)')).toBeInTheDocument();
+    expect(screen.getByText('dari 50 (2%)')).toBeInTheDocument();
+    // Penyebut 0 (tak ada objek wisata di wilayah): tanpa keterangan, bukan "dari 0".
+    expect(screen.queryByText(/^dari 0/)).toBeNull();
+    // Sel tabel: keterangan yang sama sebagai tooltip.
+    expect(document.querySelector('[title="dari 400 (10%)"]')).not.toBeNull();
+  });
+
   it('penempatan dari Edit ringkasan: panorama = tanpa ringkasan; stack = daftar selalu tampil', async () => {
     mockApi({ 'GET /stats/exposure': [
       { jenis: 'Multi-Bahaya', sekolah: 1, faskes: 1, wisata: 1, jalanKm: 1, permukimanHa: 1 },

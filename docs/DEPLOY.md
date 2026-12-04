@@ -15,7 +15,7 @@ Isi `.env`:
 |---|---|
 | `POSTGRES_PASSWORD` | password acak yang kuat, juga dipakai di `DATABASE_URL` |
 | `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
-| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | akun superadmin pertama; passwordnya disamakan dengan `.env` setiap API start (tak bisa diganti dari aplikasi) |
+| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | akun superadmin pertama; password awal, lalu ganti dari Pengaturan Akun (lupa: `npm run db:admin-password`) |
 
 `.env` sudah masuk `.gitignore` dan `.dockerignore`. Jangan pernah meng-commit file ini; bagikan secret lewat kanal resmi, bukan lewat chat atau repo.
 
@@ -23,9 +23,10 @@ Isi `.env`:
 
 ```bash
 docker compose --profile prod up -d --build
-docker compose --profile prod run --rm api node dist/db/cli.js migrate
 docker compose --profile prod run --rm api node dist/db/cli.js seed
 ```
+
+Migrasi skema berjalan otomatis setiap API start (migrasi yang sudah tercatat di `_migrations` dilewati), jadi tidak perlu dijalankan manual. `seed` cukup sekali di deploy pertama.
 
 Aplikasi berjalan di port `8080`. PostGIS hanya terbuka di `127.0.0.1:5433` (tidak dapat diakses dari luar server).
 
@@ -69,8 +70,7 @@ Restore: `docker compose exec -T db pg_restore -U sipwil -d sipwil --clean < fil
 
 ```bash
 git pull
-docker compose --profile prod up -d --build
-docker compose --profile prod run --rm api node dist/db/cli.js migrate
+docker compose --profile prod up -d --build   # migrasi baru ikut jalan saat API start
 # Sinkronkan layer bawaan (mis. layer baru Catatan Rencana). Idempoten; akun seed yang sudah dihapus tidak dibuat ulang.
 docker compose --profile prod run --rm api node dist/db/cli.js seed
 ```
@@ -79,9 +79,12 @@ Migrasi bersifat maju saja dan tercatat di tabel `_migrations`, jadi aman dijala
 
 ### Perbarui data Potensi Bencana (InaRISK)
 
-Peta bahaya di halaman Peta selalu diambil langsung dari server BNPB. Ringkasan, menu Data, dan ekspor membaca salinan di database (layer `potensi-bencana`).
+Semua data InaRISK yang dipakai aplikasi tersimpan di database:
 
-Salinan ini diperbarui otomatis oleh API produksi: 1 menit setelah start lalu tiap 24 jam, API memeriksa kolom `tanggal_ambil`, dan bila salinan lebih tua dari 30 hari (atau layer masih kosong), raster InaRISK diunduh ulang. Hasilnya tercatat di log API (`docker compose logs api | grep InaRISK`).
+- Zona bahaya (layer `potensi-bencana`): dipakai Ringkasan, analisis keterpaparan, menu Data, dan ekspor. Panel analisis di Peta menampilkan tanggal pengambilannya.
+- Raster peta bahaya dan nilai indeks per titik (tabel `inarisk_cache`): API meneruskan permintaan ke BNPB lalu menyimpan jawabannya. Salinan lebih tua dari 30 hari diambil ulang otomatis saat dibuka. Bila BNPB tidak dapat dihubungi, salinan lama tetap disajikan (header `X-Cache: stale`), jadi peta tetap tampil untuk area yang pernah dibuka.
+
+Zona bahaya diperbarui otomatis oleh API produksi: 1 menit setelah start lalu tiap 24 jam, API memeriksa kolom `tanggal_ambil`, dan bila salinan lebih tua dari 30 hari (atau layer masih kosong), raster InaRISK diunduh ulang. Hasilnya tercatat di log API (`docker compose logs api | grep InaRISK`).
 
 - Butuh akses internet keluar dari VM ke `https://gis.bnpb.go.id`. Minta Kominfo membuka akses ini bila firewall memblokirnya. Bila unduhan gagal, database tidak berubah dan pemeriksaan diulang esok harinya.
 - Bila layer berisi data unggahan atau editan manual (fitur tanpa `sumber` = `InaRISK BNPB`), pembaruan otomatis dilewati agar data itu tidak tertimpa.

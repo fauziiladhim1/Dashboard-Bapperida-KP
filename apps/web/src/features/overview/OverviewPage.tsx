@@ -53,6 +53,8 @@ export default function OverviewPage() {
   const bySlug = (slug: string) => layers.find((l) => l.slug === slug);
   const on = (slug: string) => !!bySlug(slug);
   const pjuQ = useStats('pju', kec, on('pju'));
+  // Kecamatan tanpa titik (mis. data PJU Dishub baru mencakup Wates & Pengasih): "—" diberi keterangan, bukan dibiarkan seperti galat.
+  const noneIn = (loading: boolean) => (kec && !loading ? t('ov.noneInKec', { name: kec }) : undefined);
   // Ruas SK per kelas kondisi. Kelas dihitung API dari tabel survei (survei terakhir <= tahun global, ambang 20%, join
   // nama ruas; fungsi SQL ruas_props); SHP hanya geometri + nama. Panjang = atribut resmi panjang_km SK, bukan geometri.
   // Tunggu tahun global (dari daftar tahun berdata): tanpa ini kueri tanpa tahun ikut terkirim lalu dibuang, membebani API.
@@ -135,7 +137,6 @@ export default function OverviewPage() {
 
   // Baris survei (data terakhir <= tahun global) yang namanya tak cocok dengan ruas SK: hanya jumlahnya di kartu jalan.
   const ruasYear = Math.max(...(ruas.data ?? []).map((r) => r.tahun));
-  const unmatched = (ruas.data ?? []).filter((r) => r.tahun === ruasYear && r.matched === false).length;
 
   // KPI jalan: angka utama = km rusak berat, kemantapan (% panjang Baik + Sedang, indikator PUPR) di keterangan; keduanya
   // langsung dari km per kondisi tabel survei (audit D3). Tanpa reklasifikasi ruas berambang 20% (audit D4); ambang itu
@@ -177,13 +178,14 @@ export default function OverviewPage() {
   };
 
   // Keterangan bawah bawaan sebagai teks (bukan JSX): tampil di kartu dan langsung jadi isi kolomnya di dialog edit.
-  const roadFoot = `${t('ov.roadClassNote')}${unmatched > 0 ? ` ${t('ov.roadUnmatched', { n: fmt(unmatched) })}` : ''}`;
+  const roadFoot = t('ov.roadClassNote');
   const hazardLayer = bySlug('potensi-bencana');
   // Tanggal ambil = atribut `tanggal_ambil` terbaru; data unggahan (tanpa atribut itu) memakai tanggal ubah layer.
   const takenOn = ambilQ.data?.map((r) => r.key).filter(Boolean).sort().at(-1) ?? hazardLayer?.updatedAt;
   const hazardFoot = hazardLayer?.sumber
-    ? `${t('ov.hazardNote')} ${t('map.source')} ${hazardLayer.sumber}${takenOn ? `, ${t('ov.takenOn', { date: fmtDate(takenOn) })}` : ''}.` : undefined;
-  const exposureFoot = t('ins.exposureNote');
+    ? `${t('ov.hazardNote')} ${t('map.source')} ${hazardLayer.sumber}, ${t('ov.takenOn', { date: fmtDate(takenOn!) })}.` : undefined; // layer ada = updatedAt ada
+  // Sumber zona & tanggal ambil sama dengan kartu bahaya: angka keterpaparan dihitung dari salinan zona yang sama.
+  const exposureFoot = `${t('ins.exposureNote')}${hazardLayer?.sumber ? ` ${t('map.source')} ${hazardLayer.sumber}, ${t('ov.takenOn', { date: fmtDate(takenOn!) })}.` : ''}`;
   // Kartu Ringkasan; juga dipakai builder KPI untuk menyimpan lebar kartu (urutan tata letak lengkap).
   const entries: BoardEntry[] = [
     { key: 'hero', label: t('ov.poor'), span: 12, node: (
@@ -221,14 +223,14 @@ export default function OverviewPage() {
           loading={allLayers.isPending || pjuQ.loading} to={peta('pju')}
           delta={pjuDelta && { text: tx('pju', 'delta', 'ov.kpiYoY', { delta: signedN(pjuDelta.d), tahun: pjuDelta.tahun }), up: pjuDelta.d > 0, bad: pjuDelta.d < 0 }}
           // Baris keterangan diisi (setara "6 jenis fasilitas" di Utilitas), bukan baris kosong di bawah angka.
-          sub={pju ? tx('pju', 'sub', 'ov.kpiPjuSub', { n: fmt(pju.filter((r) => r.key && r.count > 0).length) }) : undefined}>
+          sub={pju ? tx('pju', 'sub', 'ov.kpiPjuSub', { n: fmt(pju.filter((r) => r.key && r.count > 0).length) }) : undefined} empty={noneIn(pjuQ.loading)}>
           <Composition items={top(pju, bySlug('pju'))} total={sum(pju, 'count')} />
         </Kpi>
     ) },
     { key: 'util', label: t('ov.kpiSpm'), span: 4, node: (
       <Kpi icon={Wrench} label={t('ov.kpiSpm')} value={util ? sum(util, 'count') : null}
           format={(n) => t('ov.facilities', { n: fmt(n) })} loading={allLayers.isPending || utilQ.loading} to={peta('utilitas-umum')}
-          sub={util ? tx('util', 'sub', 'ov.kpiUtilSub', { n: fmt(util.filter((r) => r.key && r.count > 0).length) }) : undefined}>
+          sub={util ? tx('util', 'sub', 'ov.kpiUtilSub', { n: fmt(util.filter((r) => r.key && r.count > 0).length) }) : undefined} empty={noneIn(utilQ.loading)}>
           <Composition items={top(util, bySlug('utilitas-umum'), true)} total={sum(util, 'count')} />
         </Kpi>
     ) },

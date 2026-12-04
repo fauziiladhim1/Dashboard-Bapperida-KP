@@ -36,7 +36,7 @@ export function AnimatedNumber({ value, format, className }: { value: number; fo
 }
 
 /** `tip`: tooltip opsi (mis. nama lengkap bahasa untuk label singkat ID/EN). */
-type Option<T extends string> = { value: T; label: ReactNode; tip?: string };
+type Option<T extends string> = { value: T; label: ReactNode; tip: string };
 
 /** Pilihan tunggal (ToggleButtonGroup HeroUI); `id` dipakai sebagai prefix kunci tombol. */
 export function Segmented<T extends string>({
@@ -52,7 +52,7 @@ export function Segmented<T extends string>({
             {o.label}
           </ToggleButton>
         );
-        return o.tip ? <Tip key={o.value} label={o.tip}>{btn}</Tip> : btn;
+        return <Tip key={o.value} label={o.tip}>{btn}</Tip>;
       })}
     </ToggleButtonGroup>
   );

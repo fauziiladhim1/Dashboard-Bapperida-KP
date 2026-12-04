@@ -64,16 +64,18 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
   const save = useMutation({
     mutationFn: async () => {
       await endpoints.updateLayer(layer.id, { fields, style: { ...layer.style, popupLines: lines.map((l) => l.trim()).filter(Boolean) }, ...meta });
+      // Nilai awal hanya ada untuk field baru yang masih di daftar (Hapus field baru ikut membuang nilai awalnya), dan
+      // isiannya tidak kosong, jadi field selalu ketemu dan parseRaw tidak null.
+      const filled: string[] = [];
       for (const [key, raw] of Object.entries(fills)) {
-        const f = fields.find((x) => x.key === key);
-        if (!f || f.hidden) continue;
-        const value = parseRaw(f.type, raw);
-        if (value === null) continue;
-        const r = await endpoints.fillField(layer.id, key, value);
-        if (r.updated) toast(t('fld.filled', { n: r.updated, f: f.label }));
+        const f = fields.find((x) => x.key === key)!;
+        const r = await endpoints.fillField(layer.id, key, parseRaw(f.type, raw)!);
+        if (r.updated) filled.push(t('fld.filled', { n: r.updated, f: f.label }));
       }
+      return filled;
     },
-    onSuccess: async () => { toast(t('fld.saved', { layer: layer.name })); await refreshData(qc, ['layers']); onClose(); },
+    // Swal hanya menampilkan satu toast: jumlah fitur yang diisi ikut sebagai keterangan toast "disimpan".
+    onSuccess: async (filled) => { toast(t('fld.saved', { layer: layer.name }), 'success', filled.join('. ') || undefined); await refreshData(qc, ['layers']); onClose(); },
   });
 
   const active = fields.filter((f) => !f.hidden);
@@ -88,8 +90,10 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
     },
     onError: (e) => toastError(e.message),
   });
-  const confirmDrop = async (f: Field) => {
-    if (await confirmDanger({ title: t('fld.dropTitle'), text: t('fld.dropText'), confirm: t('confirm.yesDelete'), cancel: t('confirm.no'), subject: `${f.label} (${f.key})` })) drop.mutate(f.key);
+  // Konfirmasi dipasang di dalam modal (pengunci fokus): di luar modal tombol Ya/Tidak tidak bisa difokus.
+  const confirmDrop = async (f: Field, from: Element) => {
+    if (await confirmDanger({ title: t('fld.dropTitle'), text: t('fld.dropText'), confirm: t('confirm.yesDelete'), cancel: t('confirm.no'), subject: `${f.label} (${f.key})`,
+      target: from.closest<HTMLElement>('[role="dialog"]') })) drop.mutate(f.key);
   };
   return (
     <AppModal size="xl" title={t('fld.title', { layer: layer.name })} description={t('fld.desc')} onClose={onClose} dismissable={false}
@@ -153,7 +157,7 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
                             {f.hidden ? <Eye className="size-3.5" /> : <EyeSlash className="size-3.5" />}
                           </IconBtn>
                           {!layer.sourceLayerId && (
-                            <IconBtn label={t('fld.drop', { f: f.label })} disabled={drop.isPending} onPress={() => void confirmDrop(f)} className="text-danger">
+                            <IconBtn label={t('fld.drop', { f: f.label })} disabled={drop.isPending} onPress={(e) => void confirmDrop(f, e.target)} className="text-danger">
                               <TrashBin className="size-3.5" />
                             </IconBtn>
                           )}
@@ -275,7 +279,7 @@ export function FieldsDialog({ layer, onClose }: { layer: Layer; onClose: () => 
   );
 }
 
-function IconBtn({ label, disabled, onPress, children, className }: { label: string; disabled?: boolean; onPress: () => void; children: ReactNode; className?: string }) {
+function IconBtn({ label, disabled, onPress, children, className }: { label: string; disabled?: boolean; onPress: (e: { target: Element }) => void; children: ReactNode; className?: string }) {
   return (
     <Tip label={label}>
       <Button isIconOnly size="sm" variant="ghost" aria-label={label} isDisabled={disabled} onPress={onPress} className={cn('size-7 min-w-7 text-muted', className)}>{children}</Button>

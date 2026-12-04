@@ -1,8 +1,9 @@
-import { Eye, EyeSlash } from '@gravity-ui/icons';
+import { Eye, EyeSlash, Lock, Person, ShieldCheck } from '@gravity-ui/icons';
 import { Alert, Button, Form, Input, InputGroup, Label, TextField } from '@heroui/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Panel } from '@/components/common/Panel';
+import { PasswordRules } from '@/features/auth/AuthPage';
 import { useMe } from '@/hooks/use-auth';
 import { endpoints } from '@/lib/api';
 import { useT } from '@/lib/prefs';
@@ -15,9 +16,9 @@ export default function AccountPage() {
   const { data: me } = useMe();
   const save = useMutation({
     mutationFn: endpoints.updateMe,
-    // PATCH tidak mengirim `passwordManaged` (hanya GET /me): gabung, jangan timpa.
     onSuccess: (user) => qc.setQueryData<User>(['me'], (old) => ({ ...old, ...user })),
   });
+  const [next, setNext] = useState(''); // password baru: checklist aturan langsung saat mengetik
   const pass = useMutation({
     mutationFn: async (f: FormData) => {
       if (f.get('newPassword') !== f.get('confirm')) throw new Error(t('acc.mismatch'));
@@ -34,48 +35,58 @@ export default function AccountPage() {
   const onPassword = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
-    pass.mutate(new FormData(form), { onSuccess: () => form.reset() });
+    pass.mutate(new FormData(form), { onSuccess: () => { form.reset(); setNext(''); } });
   };
 
+  const initials = me.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <Panel title={t('acc.profile')} subtitle={t('acc.profileSub')}>
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+      <Panel title={t('acc.profile')} subtitle={t('acc.profileSub')} icon={Person}>
+        {/* Identitas akun di atas form: siapa yang sedang diubah terlihat sebelum mengetik. */}
+        <div className="flex items-center gap-3 rounded-xl bg-default/50 p-3">
+          <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-full bg-accent font-medium text-accent-foreground">{initials}</span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium text-heading">{me.name}</span>
+            <span className="truncate text-xs text-muted">{me.email} · {t(`role.${me.role}`)}</span>
+          </span>
+        </div>
         <Form onSubmit={onProfile} className="flex flex-col gap-4">
           <Field name="name" label={t('auth.name')} defaultValue={me.name} required minLength={3} autoComplete="name" />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <ReadOnly label={t('auth.email')}>{me.email}</ReadOnly>
-            <ReadOnly label={t('acc.role')}>{t(`role.${me.role}`)}</ReadOnly>
-          </div>
           <Status m={save} ok={t('acc.saved')} />
-          <Button type="submit" isDisabled={save.isPending} className="self-start">{t('common.save')}</Button>
+          <div className="flex justify-end border-t border-separator pt-4">
+            <Button type="submit" isDisabled={save.isPending}>{t('common.save')}</Button>
+          </div>
         </Form>
       </Panel>
 
-      <Panel title={t('acc.password')} subtitle={me.passwordManaged ? undefined : t('auth.passwordHint')}>
-        {/* Akun superadmin bawaan: password mengikuti SEED_ADMIN_PASSWORD di .env (disamakan API tiap start). */}
-        {me.passwordManaged ? <p className="text-sm text-muted">{t('acc.passwordManaged')}</p> : (
+      <Panel title={t('acc.password')} subtitle={t('acc.passwordSub')} icon={Lock}>
         <Form onSubmit={onPassword} className="flex flex-col gap-4">
           <Field name="currentPassword" type="password" label={t('acc.current')} required autoComplete="current-password" />
-          <Field name="newPassword" type="password" label={t('acc.new')} required minLength={12} autoComplete="new-password" />
+          <div className="flex flex-col gap-2">
+            <Field name="newPassword" type="password" label={t('acc.new')} required minLength={12} autoComplete="new-password" onChange={setNext} />
+            <PasswordRules value={next} />
+          </div>
           <Field name="confirm" type="password" label={t('acc.confirm')} required minLength={12} autoComplete="new-password" />
           <Status m={pass} ok={t('acc.passwordSaved')} />
-          <Button type="submit" isDisabled={pass.isPending} className="self-start">{t('acc.password')}</Button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-4">
+            <p className="flex items-center gap-1.5 text-xs text-muted"><ShieldCheck className="size-3.5 shrink-0" aria-hidden />{t('acc.passwordNote')}</p>
+            <Button type="submit" isDisabled={pass.isPending}>{t('acc.password')}</Button>
+          </div>
         </Form>
-        )}
       </Panel>
     </div>
   );
 }
 
-type FieldProps = { name: string; label: string; type?: string; required?: boolean; minLength?: number; defaultValue?: string; autoComplete?: string };
+type FieldProps = { name: string; label: string; type?: string; required?: boolean; minLength?: number; defaultValue?: string; autoComplete?: string; onChange?: (v: string) => void };
 
 /** Isian teks; tipe password diberi tombol mata agar pengguna bisa melihat yang sedang diketik (hash tidak bisa dibaca). */
-function Field({ name, label, type = 'text', required, minLength, defaultValue, ...input }: FieldProps) {
+function Field({ name, label, type = 'text', required, minLength, defaultValue, onChange, ...input }: FieldProps) {
   const t = useT();
   const [show, setShow] = useState(false);
   const secret = type === 'password';
   return (
-    <TextField name={name} type={secret && show ? 'text' : type} isRequired={required} minLength={minLength} defaultValue={defaultValue} className="flex flex-col gap-2">
+    <TextField name={name} type={secret && show ? 'text' : type} isRequired={required} minLength={minLength} defaultValue={defaultValue} onChange={onChange} className="flex flex-col gap-2">
       <Label>{label}</Label>
       {secret ? (
         <InputGroup>
@@ -90,13 +101,6 @@ function Field({ name, label, type = 'text', required, minLength, defaultValue, 
     </TextField>
   );
 }
-
-const ReadOnly = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="flex flex-col gap-2 text-sm">
-    <span className="font-medium text-heading">{label}</span>
-    <span className="break-words text-muted">{children}</span>
-  </div>
-);
 
 function Status({ m, ok }: { m: { error: Error | null; isSuccess: boolean }; ok: string }) {
   if (!m.error && !m.isSuccess) return null;

@@ -293,9 +293,8 @@ describe('Data: form fitur', () => {
     const lebar = within(dialog).getByLabelText('Lebar');
     await userEvent.clear(lebar);
     await userEvent.type(lebar, '7.5');
-    // Kondisi ruas SK: dropdown penyesuaian manual (kondisi_manual), kosong = ikut survei.
+    // Kondisi ruas SK: atribut biasa (migrasi 042), dropdown bisa diisi langsung.
     expect(within(dialog).getByLabelText(/Kondisi/)).not.toBeDisabled();
-    expect(within(dialog).getByText(/Kosongkan agar kembali mengikuti hasil survei/)).toBeInTheDocument();
     fireEvent.change(wkt, { target: { value: 'POINT (110 -7)' } });
     expect(within(dialog).getByText('Tipe geometri tidak sesuai layer (LineString).')).toBeInTheDocument();
     fireEvent.change(wkt, { target: { value: 'LINESTRING (110 -7, 111 -7)' } });
@@ -317,7 +316,7 @@ describe('Data: form fitur', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ya, simpan' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(calls.find((c) => c.method === 'PATCH' && c.url === '/features/1')?.body).toEqual({
-      properties: { nama_ruas: 'Jl. Wates', lebar_m: 7.5, kondisi_manual: null },
+      properties: { nama_ruas: 'Jl. Wates', lebar_m: 7.5, kondisi: 'Baik' },
       geometry: { type: 'LineString', coordinates: [[110, -7], [111, -7]] },
       tahunData: new Date().getFullYear(),
       updatedAt: '2026-11-02T03:04:05.678Z', // versi yang dibuka: server menolak 409 bila sudah diubah orang lain
@@ -349,7 +348,7 @@ describe('Data: form fitur', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('WKT/GeoJSON tidak valid');
     fireEvent.change(wkt, { target: { value: 'LINESTRING (110 -7, 111 -7)' } });
 
-    // Kondisi ruas SK bisa disesuaikan tangan; bawaan kosong = ikut survei setelah nama ruasnya cocok.
+    // Kondisi ruas SK = dropdown biasa, diisi langsung.
     expect(within(dialog).getByLabelText(/Kondisi/)).not.toBeDisabled();
     await userEvent.upload(dialog.querySelector('input[type=file]') as HTMLInputElement, new File(['img'], 'lubang.jpg', { type: 'image/jpeg' }));
     expect(within(dialog).getByText('Diunggah saat fitur disimpan.')).toBeInTheDocument();
@@ -528,7 +527,7 @@ describe('Data: unggah SHP & layer baru', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /Simpan 2 fitur/i }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('2 fitur tidak valid');
     fireEvent.change(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), { target: { files: [] } });
-    expect(within(dialog).getByText('Seret file shapefile (.zip), GeoJSON, atau tabel CSV ke sini')).toBeInTheDocument();
+    expect(within(dialog).getByText('atau seret berkas ke sini')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Batal' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -545,35 +544,37 @@ describe('Data: unggah SHP & layer baru', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ sumber: '', tanggalData: '', skala: '1:25.000', crsAsli: 'EPSG:4326' }));
   });
 
-  it('layer baru: gagal lalu sukses dan pindah ke layer baru', async () => {
+  it('layer baru dari berkas: gagal lalu sukses dan pindah ke layer baru', async () => {
     let fail = true;
     const calls = mockApi({
       ...base(),
+      'POST /layers/inspect': { geomType: 'Point', count: 2, skipped: 0, hasPrj: true, columns: ['nama'], types: { nama: 'text' }, sample: { type: 'FeatureCollection', features: [] } },
       'POST /layers': ({ body }: { body: { slug: string } }) => (fail ? reply(409, { error: 'Data sudah ada (duplikat)' }) : { ...LAYERS[6], ...body }),
+      'POST /layers/sekolah-dasar/upload': { count: 2, skipped: 0, hasPrj: true, columns: ['nama'], missingFields: [] },
       'GET /layers/sekolah-dasar/features': page([]),
     });
     await open();
     await userEvent.click(screen.getByRole('button', { name: 'Layer' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Layer Baru' }));
     const dialog = await screen.findByRole('dialog');
+    await userEvent.upload(within(dialog).getByLabelText('File Shapefile, GeoJSON, atau CSV'), new File(['{}'], 'sekolah.geojson'));
+    expect(await within(dialog).findByLabelText('Label 1')).toHaveValue('nama');
     await userEvent.type(within(dialog).getByLabelText('Nama Layer'), 'Sekolah Dasar');
     expect(within(dialog).getByText('Slug: sekolah-dasar')).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Tambah Field' }));
-    await userEvent.type(within(dialog).getByLabelText('Label 1'), 'Nama');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Buat Layer' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buat Layer & Simpan 2 Fitur' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('duplikat');
-    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ slug: 'sekolah-dasar', name: 'Sekolah Dasar', category: 'Data Pendukung', year: null, geomType: 'Point', style: { color: '#D97706' }, fields: [{ key: 'nama', label: 'Nama', type: 'text' }], sumber: null }); // #DE533C dipakai Kondisi Jalan: tidak ditawarkan
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/layers')?.body).toEqual({ slug: 'sekolah-dasar', name: 'Sekolah Dasar', category: 'Data Pendukung', year: null, geomType: 'Point', style: { color: '#D97706' }, fields: [{ key: 'nama', label: 'nama', type: 'text' }], sumber: null }); // #DE533C dipakai Kondisi Jalan: tidak ditawarkan
     fail = false;
     await userEvent.type(within(dialog).getByLabelText('Tahun'), '2026');
     await userEvent.type(within(dialog).getByLabelText('Sumber Data'), '  BPS Kulon Progo ');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Buat Layer' }));
-    await waitFor(() => expect(calls.filter((c) => c.method === 'POST').at(-1)?.body).toMatchObject({ year: 2026, sumber: 'BPS Kulon Progo' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Buat Layer & Simpan 2 Fitur' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url === '/layers').at(-1)?.body).toMatchObject({ year: 2026, sumber: 'BPS Kulon Progo' }));
     await waitFor(() => expect(window.location.pathname).toBe('/data/sekolah-dasar'));
-    expect(calls.filter((c) => c.method === 'POST').at(-1)?.body).toMatchObject({ year: 2026 });
+    expect(calls.some((c) => c.url.startsWith('/layers/sekolah-dasar/upload?mode=append&dryRun=false&tahun=2026'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Layer' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Layer Baru' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Batal' }));
-  });
+  }, 90_000);
 });
 
 describe('Data: tempat sampah (soft delete)', () => {

@@ -1,6 +1,5 @@
 /** Parser file sumber (CSV ruas jalan, sheet xlsx kemiskinan) untuk CLI import. */
 
-export type Ruas = { ruas: string; baik: number; sedang: number; rusakRingan: number; rusakBerat: number; perbaikan: number };
 export type Miskin = { kecamatan: string; kalurahan: string; tahun: number; jumlah: number };
 
 /**
@@ -20,25 +19,6 @@ export const splitCsvLine = (line: string, sep = ','): string[] => {
   }
   cells.push(cell);
   return cells;
-};
-
-const num = (v: string | undefined) => {
-  const n = Number.parseFloat(v ?? ''); // "01.05" -> 1.05
-  return Number.isFinite(n) ? n : 0;
-};
-
-/** CSV: Ruas Jalan,Baik,Sedang,Rusak Ringan,Rusak Berat,Perbaikan 2026 (km). */
-export const parseRuasCsv = (text: string): Ruas[] =>
-  text.split(/\r?\n/).slice(1).map((l) => splitCsvLine(l)).filter((c) => c[0]?.trim()).map(([ruas, ...v]) => ({
-    ruas: ruas!.trim(), baik: num(v[0]), sedang: num(v[1]), rusakRingan: num(v[2]), rusakBerat: num(v[3]), perbaikan: num(v[4]),
-  }));
-
-/** "Data Jalan  - KALIBAWANG II 2025.csv" -> wilayah "Kalibawang II", kecamatan "Kalibawang", tahun 2025. */
-export const ruasMeta = (file: string) => {
-  const m = /-\s*(.+?)\s+(\d{4})\.csv$/i.exec(file);
-  if (!m) throw new Error(`Nama file CSV tidak dikenali: ${file}`);
-  const wilayah = m[1]!.split(/\s+/).map((w) => (/^[IVX]+$/.test(w) ? w : w[0]!.toUpperCase() + w.slice(1).toLowerCase())).join(' ');
-  return { wilayah, kecamatan: wilayah.split(' ')[0]!, tahun: Number(m[2]) };
 };
 
 /**
@@ -132,6 +112,16 @@ const LAMPU: Record<string, string> = { LED: 'LED', 'SON T': 'SON-T', SONT: 'SON
  * Satu baris DBF `DISHUB_LPJU` -> atribut layer PJU. ID_PEL dibuang (angka DBF kehilangan presisi, "5.21e+11"),
  * NAMA_SESUA dibuang (penamaan rekening tidak konsisten). Awalan "JL" alamat jadi "Jl. ".
  */
+/**
+ * Daya sambung PLN berjenjang baku (450, 900, 1300 … VA). DBF Dishub memuat 3501–3517 berurutan pada satu ruas
+ * (Jl Kemiri 3): seri isi-otomatis Excel dari 3500. Nilai 1–99 VA di atas jenjang baku dibulatkan ke jenjang itu.
+ */
+const DAYA_VA = [450, 900, 1300, 2200, 3500, 4400, 5500, 6600, 7700, 10600, 11000, 13200, 16500, 22000, 23000];
+const dayaVa = (v: number | null) => {
+  const base = v === null ? undefined : DAYA_VA.findLast((d) => d <= v);
+  return base !== undefined && v! - base < 100 ? base : v;
+};
+
 export const parseLpju = (p: Record<string, unknown>) => {
   const tinggi = lpjuText(p.Tinggi_Tia);
   const lokasi = lpjuText(p.ALAMAT);
@@ -141,7 +131,7 @@ export const parseLpju = (p: Record<string, unknown>) => {
     jenis_lampu: LAMPU[String(p.Jenis_Lamp ?? '').trim().toUpperCase()] ?? 'Tidak Tercatat',
     daya_watt: lpjuNum(p.Daya_Lampu),
     tinggi_tiang: tinggi && tinggi.replace(/\s*meter$/i, ' m').replace(/^\p{Ll}/u, (c) => c.toUpperCase()),
-    daya_kwh_va: lpjuNum(p.Daya_KWH),
+    daya_kwh_va: dayaVa(lpjuNum(p.Daya_KWH)),
     tahun_pasang: lpjuNum(p.Tahun_Peng),
     pengadaan: lpjuText(p.Pengadaan)?.toUpperCase() ?? null,
     no_tiang: lpjuText(p.NO_TIANG),

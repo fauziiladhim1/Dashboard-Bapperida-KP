@@ -169,11 +169,11 @@ describe('popupRows', () => {
     expect(b).toEqual([['kode', null], ['kalurahan', null], ['kecamatan', null]]);
   });
 
-  it('urutan seragam: tahun survei, atribut, ekstra, wilayah paling bawah; ukuran resmi & km kondisi tidak di tabel', async () => {
+  it('urutan seragam: atribut, ekstra, wilayah paling bawah; ukuran resmi & km kondisi tidak di tabel', async () => {
     const { popupRows } = await import('@/features/peta/PetaPage');
     const road = { style: { color: '#1', classField: 'kondisi' }, fields: [{ key: 'nama_ruas' }, { key: 'nomor_ruas' }, { key: 'kapanewon' }, { key: 'panjang_km' }, { key: 'kondisi' }] } as never;
-    const keys = popupRows(road, { nama_ruas: 'Bendo - Bolon', nomor_ruas: '12', kapanewon: 'Wates', kecamatan: 'Wates', panjang_km: 1.7, kondisi: 'Baik', baik_km: 1, tahun_survei: 2025 }).map(([k]) => k);
-    expect(keys).toEqual(['tahun_survei', 'nomor_ruas', 'kapanewon']);
+    const keys = popupRows(road, { nama_ruas: 'Bendo - Bolon', nomor_ruas: '12', kapanewon: 'Wates', kecamatan: 'Wates', panjang_km: 1.7, kondisi: 'Baik', baik_km: 1 }).map(([k]) => k);
+    expect(keys).toEqual(['nomor_ruas', 'kapanewon']);
     const poly = { style: { color: '#1', classField: 'pola_ruang' }, fields: [{ key: 'kelas' }, { key: 'pola_ruang' }] } as never;
     expect(popupRows(poly, { kelas: 'Sawah', pola_ruang: 'X', luas_ha: 3, keterangan: 'Y', kecamatan: 'Galur', kalurahan: 'Banaran' }).map(([k]) => k))
       .toEqual(['kelas', 'keterangan', 'kalurahan', 'kecamatan']);

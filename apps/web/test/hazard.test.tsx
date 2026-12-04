@@ -46,7 +46,7 @@ describe('HazardRaster: geometri & nilai', () => {
     expect(await identify('banjir', 110.1, -7.8)).toBeNull();
     expect(await identify('banjir', 110.1, -7.8)).toBeNull();
     await expect(identify('banjir', 110.1, -7.8)).rejects.toThrow('InaRISK 500');
-    expect(String(f.mock.calls[0]![0])).toMatch(/\/banjir\/ImageServer\/identify\?geometry=/);
+    expect(String(f.mock.calls[0]![0])).toBe('/api/v1/tiles/inarisk/banjir/identify?lng=110.1&lat=-7.8');
   });
 });
 
@@ -117,7 +117,7 @@ describe('HazardRaster: komponen', () => {
     const url = `inarisk://banjir/${x0},${y0},${x1},${y1}`;
     const out = await load({ url }, new AbortController());
     expect(out.data.byteLength).toBe(3);
-    expect(String(f.mock.calls[0]![0])).toMatch(/\/banjir\/ImageServer\/exportImage\?bbox=.*&size=256%2C256/);
+    expect(String(f.mock.calls[0]![0])).toMatch(/^\/api\/v1\/tiles\/inarisk\/banjir\/tile\?bbox=/);
     expect(ctx.moveTo).toHaveBeenCalledTimes(2); // dua cincin: luar + lubang
     expect(ctx.moveTo.mock.calls[0]![0]).toBeCloseTo(0, 6);
     expect(ctx.clip).toHaveBeenCalledWith('evenodd');
@@ -134,8 +134,8 @@ describe('Peta: popup nilai bahaya', () => {
     mockApi({
       'GET /auth/me': { user: user('viewer') }, 'GET /layers': zona, 'GET /stats/kecamatan': [],
       'GET /layers/batas-administrasi/export': { type: 'FeatureCollection', features: [{ geometry: { type: 'Polygon', coordinates: [kotak] } }] },
-      'GET https://gis.bnpb.go.id/server/rest/services/inarisk/layer_bahaya_banjir/ImageServer/identify': ({ url }: { url: string }) =>
-        values[JSON.parse(new URL(url).searchParams.get('geometry')!).x],
+      'GET /tiles/inarisk/layer_bahaya_banjir/identify': ({ url }: { url: string }) =>
+        values[new URLSearchParams(url.split('?')[1]).get('lng')!],
     });
     renderAt('/peta');
     await userEvent.click((await screen.findAllByRole('switch', { name: 'Tampilkan Potensi Bencana' }))[0]!);

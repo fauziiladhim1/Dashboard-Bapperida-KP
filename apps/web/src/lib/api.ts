@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { Settings } from './settings';
-import type { AlertItem, CustomKpi, Exposure, CustomKpiInput, Feature, LayoutCard, Layer, MediaItem, MediaMeta, Page, RuasJalan, SearchResult, StatRow, TimePoint, TrashedFeature, User } from './types';
+import type { AlertItem, CustomKpi, Exposure, ExposureKind, ExposureObjects, CustomKpiInput, Feature, KecPoint, LayoutCard, Layer, MediaItem, MediaMeta, Page, RuasJalan, SearchResult, StatRow, TimePoint, TrashedFeature, User } from './types';
 
 /**
  * Data berubah (fitur, unggah SHP, tabel survei ruas, pengaturan layer): semua turunan ikut basi, termasuk
@@ -88,6 +88,12 @@ export const endpoints = {
     body.append('file', file);
     return api<UploadSummary>(`/layers/${slug}/upload${qs({ mode, dryRun: String(dryRun), tahun: tahun ? String(tahun) : undefined, map: map && JSON.stringify(map) })}`, { method: 'POST', body });
   },
+  /** Baca berkas untuk Layer Baru (tanpa menyimpan): tipe geometri, kolom & tebakan tipenya, contoh fitur. */
+  inspectFile: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return api<FileInfo>('/layers/inspect', { method: 'POST', body });
+  },
   uploadMedia: (featureId: number | string, file: File, meta: Partial<MediaMeta> = {}) => {
     const body = new FormData();
     for (const [k, v] of Object.entries(meta)) if (v) body.append(k, v);
@@ -99,14 +105,11 @@ export const endpoints = {
 
   stats: (slug: string, p: { by?: string; kecamatan?: string; where?: string; eq?: string; sum?: string; agg?: string; tahun?: number; nogroup?: string } = {}) => api<StatRow[]>(`/stats/layers/${slug}${qs(p)}`),
   kecamatan: () => api<string[]>('/stats/kecamatan'),
+  statsKec: (slug: string, p: { by?: string; where?: string; eq?: string } = {}) => api<(StatRow & { kecamatan: string })[]>(`/stats/layers/${slug}/kecamatan${qs(p)}`),
+  timeseriesKec: () => api<KecPoint[]>('/stats/timeseries/kecamatan'),
   exposure: (kecamatan?: string) => api<Exposure[]>(`/stats/exposure${qs({ kecamatan })}`),
+  exposureObjects: (jenis: string, kind: ExposureKind, kecamatan?: string) => api<ExposureObjects>(`/stats/exposure/objects${qs({ jenis, kind, kecamatan })}`),
   ruasJalan: (kecamatan?: string, dari?: number, sampai?: number) => api<RuasJalan[]>(`/stats/ruas-jalan${qs({ kecamatan, dari, sampai })}`),
-  // Menu Data > Tabel: rekap ruas jalan (tanpa koordinat).
-  ruasTable: (kecamatan?: string) => api<(RuasJalan & { id: number })[]>(`/tables/ruas-jalan${qs({ kecamatan })}`),
-  ruasExportUrl: (kecamatan?: string) => `/api/v1/tables/ruas-jalan/export${qs({ kecamatan })}`,
-  createRuas: (body: RuasJalan) => api<RuasJalan & { id: number }>('/tables/ruas-jalan', { method: 'POST', json: body }),
-  updateRuas: (id: number, body: Partial<RuasJalan>) => api<{ id: number }>(`/tables/ruas-jalan/${id}`, { method: 'PATCH', json: body }),
-  deleteRuas: (id: number) => api<void>(`/tables/ruas-jalan/${id}`, { method: 'DELETE' }),
   kpis: () => api<CustomKpi[]>('/kpi'),
   createKpi: (body: CustomKpiInput) => api<CustomKpi>('/kpi', { method: 'POST', json: body }),
   updateKpi: (id: number, body: CustomKpiInput) => api<CustomKpi>(`/kpi/${id}`, { method: 'PATCH', json: body }),
@@ -124,6 +127,8 @@ export const endpoints = {
   revertChange: (logId: string) => api<{ feature?: Feature; count?: number; conflicts: string[] }>(`/features/revert/${logId}`, { method: 'POST' }),
 };
 
+export type FileInfo = { geomType: Layer['geomType']; count: number; skipped: number; hasPrj: boolean; columns: string[];
+  types: Record<string, 'number' | 'text'>; sample: GeoJSON.FeatureCollection };
 export type UploadSummary = {
   count: number;
   skipped: number;

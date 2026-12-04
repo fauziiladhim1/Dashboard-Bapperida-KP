@@ -17,3 +17,22 @@ it('TablePanel: Lainnya menyebut jumlah kategori, baris Total 100%', () => {
   expect(screen.getByText('Lainnya (2)')).toBeInTheDocument();
   expect(screen.getByText('100%')).toBeInTheDocument();
 });
+
+it('panel: Lainnya tanpa jumlah, kotak kecil tanpa teks tampak, porsi < 1%, total 0', () => {
+  const tiny = [{ key: 'a', label: 'Besar', value: 997, color: '#1E6B2D' }, { key: 'b', label: 'Kecil', value: 2, color: '#FFE08A' }];
+  const { unmount } = render(<PrefsProvider><TreemapPanel items={tiny} total={1000} format={String} /></PrefsProvider>);
+  expect(screen.getByTitle('Lainnya: 1 (0%)')).toBeInTheDocument();
+  expect(screen.getByText('Kecil')).toHaveClass('sr-only');
+  unmount();
+  render(<PrefsProvider><TablePanel items={tiny} total={1000} format={String} by="Kelas" /></PrefsProvider>);
+  expect(screen.getByText('Lainnya')).toBeInTheDocument();
+  expect(screen.getAllByText('<1%').length).toBeGreaterThan(0);
+});
+
+it('TablePanel: tanpa sisa = tanpa Lainnya; rata-rata (bukan porsi) tanpa kolom persen', () => {
+  const { unmount } = render(<PrefsProvider><TablePanel items={items} total={90} format={String} by="Kelas" /></PrefsProvider>);
+  expect(screen.queryByText(/Lainnya/)).not.toBeInTheDocument();
+  unmount();
+  render(<PrefsProvider><TablePanel items={items} total={45} format={String} by="Kelas" additive={false} /></PrefsProvider>);
+  expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+});

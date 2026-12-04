@@ -22,7 +22,6 @@ afterAll(async () => {
   await sql`DELETE FROM features WHERE properties->>'kalurahan' = 'Gapsatu' OR properties->>'nama' = 'G1'
     OR properties->>'nama_ruas' IN ('Gap - Uji', 'Sk - Mentah') OR properties->>'kecamatan' = 'UjiBencana'
     OR layer_id = (SELECT id FROM layers WHERE slug = 'potensi-bencana')`;
-  await sql`DELETE FROM ruas_jalan WHERE ruas = 'Gap Tabel'`;
 });
 
 describe('parse: kolom DBF kosong', () => {
@@ -65,15 +64,11 @@ describe('stats & tabel ruas: cabang filter', () => {
     expect(['Polygon', 'MultiPolygon']).toContain(batas.body.type);
   });
 
-  it('ruas SK tanpa tahun (survei terakhir); daftar per kecamatan; PATCH kosong & id tak ada', async () => {
+  it('ruas SK tanpa tahun (survei terakhir); tabel ruas lama tidak ada lagi', async () => {
     await editor.post(`${API}/layers/jalan-kabupaten/features`).send({ properties: { nama_ruas: 'Gap - Uji', panjang_km: 2 }, geometry: road }).expect(201);
     const jalan = (await viewer.get(`${API}/stats/layers/jalan-kabupaten?sum=panjang_km`).expect(200)).body;
     expect(jalan.some((r: { value: number }) => r.value >= 2)).toBe(true);
-    await sql`INSERT INTO ruas_jalan (kecamatan, wilayah, tahun, ruas, baik) VALUES ('Galur', 'Galur I', 2023, 'Gap Tabel', 1)`;
-    const list = (await viewer.get(`${API}/tables/ruas-jalan?kecamatan=galur`).expect(200)).body;
-    expect(list.map((r: { ruas: string }) => r.ruas)).toContain('Gap Tabel');
-    await editor.patch(`${API}/tables/ruas-jalan/1`).send({}).expect(400);
-    await editor.patch(`${API}/tables/ruas-jalan/999999`).send({ baik: 1 }).expect(404);
+    await viewer.get(`${API}/tables/ruas-jalan`).expect(404);
   });
 });
 
@@ -164,4 +159,17 @@ describe('cabang lama: dana keputusan, cache keterpaparan', () => {
     expect((await viewer.get(`${API}/stats/exposure?kecamatan=Cache0`).expect(200)).body).toEqual(a);
     for (let i = 1; i <= 52; i++) await viewer.get(`${API}/stats/exposure?kecamatan=Cache${i}`).expect(200);
   }, 60_000);
+
+  it('cache statistik per kecamatan: batal saat fitur berubah; lebih dari 200 kunci dikosongkan', async () => {
+    await editor.post(`${API}/layers/batas-administrasi/features`).send({ properties: { kecamatan: 'CacheKec', kalurahan: 'Gapsatu' }, geometry: WATES }).expect(201);
+    const url = `${API}/stats/layers/tutupan-lahan?kecamatan=CacheKec`;
+    const before = (await viewer.get(url).expect(200)).body;
+    expect((await viewer.get(url).expect(200)).body).toEqual(before); // dari cache
+    const poly = { type: 'Polygon', coordinates: [[[110.1, -7.9], [110.3, -7.9], [110.3, -7.8], [110.1, -7.8], [110.1, -7.9]]] };
+    const f = (await editor.post(`${API}/layers/tutupan-lahan/features`).send({ properties: { kelas: 'Sawah' }, geometry: poly }).expect(201)).body;
+    const count = (rows: { count: number }[]) => rows.reduce((s, r) => s + r.count, 0);
+    expect(count((await viewer.get(url).expect(200)).body)).toBe(count(before) + 1);
+    await sql`DELETE FROM features_all WHERE id = ${f.id}`;
+    for (let i = 0; i <= 201; i++) await viewer.get(`${API}/stats/layers/pju?kecamatan=Cache${i}`).expect(200);
+  }, 120_000);
 });

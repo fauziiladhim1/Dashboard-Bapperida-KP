@@ -1,8 +1,7 @@
 export type Role = 'superadmin' | 'editor' | 'viewer';
 
 export type User = { id: number; name: string; email: string; role: Role;
-  /** Password dikelola SEED_ADMIN_PASSWORD di .env (hanya dari GET /auth/me): form ganti password dikunci. */
-  passwordManaged?: boolean; status?: 'pending' | 'active' | 'rejected'; createdAt?: string };
+  status?: 'pending' | 'active' | 'rejected'; createdAt?: string };
 
 /** `hidden`: field "dihapus" dari skema (data tetap); `popup: false`: tidak tampil di popup peta. Urutan array = urutan tampil. */
 export type Field = { key: string; label: string; type: import('./field-types').FieldType; options?: string[]; required?: boolean; hidden?: boolean; popup?: boolean };
@@ -102,9 +101,11 @@ export type LayoutCard = { key: string; span: 4 | 5 | 6 | 7 | 8 | 12; hidden: bo
 
 export type StatRow = { key: string | null; count: number; lengthKm: number; areaHa: number; value?: number | null };
 
-export type RuasJalan = { kecamatan: string; wilayah: string; tahun: number; ruas: string; baik: number; sedang: number; rusakRingan: number; rusakBerat: number; perbaikan: number;
-  /** GET /stats/ruas-jalan: nama ruas cocok dengan ruas SK (punya geometri di peta). */
-  matched?: boolean };
+/** GET /stats/ruas-jalan: survei satu ruas SK (atribut ruas), km per kondisi. */
+/** GET /stats/timeseries/kecamatan: jiwa miskin & rekap km ruas tersurvei per (tahun, kecamatan). */
+export type KecPoint = { tahun: number; kecamatan: string; miskin: number; jalanKm: number; jalanRusakKm: number };
+
+export type RuasJalan = { kecamatan: string; wilayah: string; tahun: number; ruas: string; baik: number; sedang: number; rusakRingan: number; rusakBerat: number };
 /** Satu tahun pada deret waktu Ringkasan (GET /stats/timeseries). */
 export type TimePoint = { tahun: number; miskin: number; jalanKm: number; jalanRusakKm: number; layers?: Record<string, number>;
   /** Jiwa miskin per kecamatan, atau per kalurahan bila filter kecamatan aktif. */
@@ -128,4 +129,17 @@ export type AlertItem = { id: string; slug: string; layer: string; label: string
 
 
 /** Keterpaparan zona bahaya kelas Tinggi per jenis bahaya (`GET /stats/exposure`). */
-export type Exposure = { jenis: string; sekolah: number; faskes: number; wisata: number; jalanKm: number; permukimanHa: number };
+export type ExposureTotals = { sekolah: number; faskes: number; wisata: number; jalanKm: number; permukimanHa: number };
+/** `total` = semua objek sejenis di wilayah yang sama (penyebut "x dari N"); tidak ada pada respons lama. */
+export type Exposure = ExposureTotals & { jenis: string; total?: ExposureTotals };
+export type ExposureKind = 'sekolah' | 'faskes' | 'wisata' | 'jalan' | 'permukiman';
+/** Objek di balik satu angka keterpaparan (`GET /stats/exposure/objects`): layer & saringan objek, lalu tiap fitur. */
+export type ExposureObject = { id: string; nama: string | null; kecamatan: string | null; kalurahan: string | null; lng: number; lat: number;
+  /** km jalan / ha permukiman di dalam zona; titik = null. */
+  nilai: number | null;
+  /** Bagian objek di dalam zona (garis/area dipotong ke zona, titik apa adanya) untuk overlay peta. */
+  geometry: GeoJSON.Geometry | null };
+/** `zona` = poligon zona Tinggi yang dipakai analisis (DB), bukan raster InaRISK live. */
+/** `rows` maks 2000; `total`/`totalNilai` = jumlah & km/ha sebenarnya; `tanggal` = tanggal ambil zona InaRISK (YYYY-MM-DD). */
+export type ExposureObjects = { layer: string; field: string | null; nilai: string | null; zona: GeoJSON.Geometry | null; rows: ExposureObject[];
+  total?: number; totalNilai?: number | null; tanggal?: string | null };

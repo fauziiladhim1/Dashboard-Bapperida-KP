@@ -32,14 +32,11 @@ const updateMeSchema = z.object({
 // Hash dummy agar waktu respons login sama untuk email terdaftar/tidak (mencegah enumerasi akun).
 const DUMMY_HASH = hash('dummy-password-for-timing');
 
-type Deps = { sql: Sql; secret: string; secure: boolean; requireAuth: RequestHandler;
-  /** Email akun yang passwordnya dikelola SEED_ADMIN_PASSWORD di .env (disinkronkan tiap start): tak bisa diganti dari aplikasi. */
-  managedEmail?: string };
+type Deps = { sql: Sql; secret: string; secure: boolean; requireAuth: RequestHandler };
 
-export const authRouter = ({ sql, secret, secure, requireAuth, managedEmail }: Deps): Router => {
+export const authRouter = ({ sql, secret, secure, requireAuth }: Deps): Router => {
   const router = Router();
   const cookieOptions = { httpOnly: true, secure, sameSite: 'strict', path: '/' } as const;
-  const isManaged = (mail: string) => !!managedEmail && mail.toLowerCase() === managedEmail;
   /** "Ingat saya": JWT 30 hari dalam cookie yang bertahan setelah browser ditutup; selain itu JWT 8 jam dalam cookie sesi. */
   const setSession = async (res: Parameters<RequestHandler>[1], id: number, remember: boolean) => {
     if (remember) res.cookie(SESSION_COOKIE, await signSession(id, secret, REMEMBER_TTL_SECONDS), { ...cookieOptions, maxAge: REMEMBER_TTL_SECONDS * 1000 });
@@ -89,8 +86,8 @@ export const authRouter = ({ sql, secret, secure, requireAuth, managedEmail }: D
         e instanceof HttpError && e.status === 401 ? resolve(false) : reject(e));
     });
     if (!authed) return void res.json({ user: null });
-    const [user] = await sql<{ email: string }[]>`SELECT id, name, email, role FROM users WHERE id = ${req.user!.id}`;
-    res.json({ user: { ...user!, passwordManaged: isManaged(user!.email) } }); // requireAuth baru saja memuat user aktif yang sama
+    const [user] = await sql`SELECT id, name, email, role FROM users WHERE id = ${req.user!.id}`;
+    res.json({ user });
   });
 
   router.patch('/me', requireAuth, async (req, res) => {
@@ -98,7 +95,6 @@ export const authRouter = ({ sql, secret, secure, requireAuth, managedEmail }: D
     const id = req.user!.id;
     let passwordHash: string | null = null;
     if (body.newPassword) {
-      if (isManaged(req.user!.email)) throw new HttpError(400, 'Password akun ini diatur lewat SEED_ADMIN_PASSWORD di .env');
       const [row] = await sql<{ passwordHash: string }[]>`SELECT password_hash FROM users WHERE id = ${id}`;
       if (!(await verify(row!.passwordHash, body.currentPassword!))) throw new HttpError(400, 'Password lama salah');
       passwordHash = await hash(body.newPassword);

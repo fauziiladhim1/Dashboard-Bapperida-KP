@@ -1,7 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
 import { validRaw } from '@/lib/field-types';
-import { FileZipper } from '@gravity-ui/icons';
-import { Alert, Button, Card, Label, ListBox, NumberField, ProgressBar, Select } from '@heroui/react';
+import { ArrowRotateLeft, ArrowUpFromSquare, Check, ChevronDown, FileCode, FileZipper, LayoutCells, Plus } from '@gravity-ui/icons';
+import { bundleUpload, SHP_PARTS } from '@/lib/zip';
+import { Alert, Button, buttonVariants, Card, Label, ListBox, NumberField, Select } from '@heroui/react';
 import { useEffect, useId, useState } from 'react';
 import { Map, MapGeoJSON, useMap } from '@/components/ui/map';
 import { endpoints, type UploadSummary } from '@/lib/api';
@@ -10,9 +11,7 @@ import { activeFields, KULON_PROGO_CENTER } from '@/lib/layer-style';
 import type { Layer } from '@/lib/types';
 import { AppModal } from '@/components/common/AppModal';
 import { ErrorAlert } from '@/components/common/ErrorAlert';
-import { Segmented, SPRING } from '@/components/common/motion';
 import { cn } from '@/lib/utils';
-import { m } from 'motion/react';
 import { success } from '@/lib/notify';
 import { useT } from '@/lib/prefs';
 
@@ -53,7 +52,6 @@ export function UploadDialog({ layer, onClose, onSaved }: Props) {
   const [tahun, setTahun] = useState(new Date().getFullYear());
   const [summary, setSummary] = useState<UploadSummary | null>(null);
   const [map, setMap] = useState<Record<string, string>>({});
-  const [drag, setDrag] = useState(false);
   const pick = (f?: File) => {
     setFile(f ?? null);
     setSummary(null);
@@ -89,44 +87,35 @@ export function UploadDialog({ layer, onClose, onSaved }: Props) {
         {/* Tiga bagian berjudul sama (Berkas, Pengaturan simpan, Hasil pemeriksaan): urutan baca mengikuti langkah di atas. */}
         <section aria-labelledby="upload-file" className="flex flex-col gap-3">
         <h3 id="upload-file" className="section-title">{t('up.fileSection')}</h3>
-        <m.label
-          onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files[0]); }}
-          animate={{ scale: drag ? 1.015 : 1 }}
-          transition={SPRING}
-          className={cn('flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed p-5 transition-colors', drag ? 'border-accent bg-accent/5' : file ? 'border-accent/40 bg-accent/5' : 'border-separator hover:border-field-border hover:bg-default/40')}
-        >
-          <span className={cn('grid size-12 shrink-0 place-items-center rounded-xl transition-colors', file ? 'bg-accent text-accent-foreground' : 'bg-accent/10 text-accent')}>
-            <FileZipper className="size-5" />
-          </span>
-          {/* Syarat berkas di bawah ajakan memilih (satu blok, bukan daftar terpisah di atas). */}
-          <span className="flex min-w-0 flex-col gap-1 text-sm">
-            <span className="font-medium break-words text-heading">{file ? file.name : drag ? t('up.drop') : t('up.drag')}</span>
-            <span className="text-xs text-muted">{file ? t('up.size', { size: fileSize(file.size) }) : t('up.orClick')}</span>
-            {!file && <span className="text-xs text-muted">{[t('up.req.files'), t('up.req.size'), t('up.req.crs')].join(', ')}</span>}
-          </span>
-          <input type="file" accept=".zip,.geojson,.json,.csv,application/zip,application/geo+json,application/json,text/csv" className="sr-only" aria-label={t('up.file')} onChange={(e) => pick(e.target.files?.[0])} />
-        </m.label>
+        <FilePicker file={file} onPick={pick} />
         </section>
 
-        {/* Pengaturan simpan: dua kolom berlabel di atas + keterangan, gaya label sama dengan form lain (tanpa bingkai). */}
-        <section aria-labelledby="upload-settings" className="flex flex-col gap-3">
+        {/* Pengaturan simpan ringkas: mode (dua pilihan sebaris) dan Tahun Data dalam satu baris, akibat mode di bawahnya. */}
+        <section aria-labelledby="upload-settings" className="flex flex-col gap-2">
         <h3 id="upload-settings" className="section-title">{t('up.settings')}</h3>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
-          <div className="flex flex-col gap-2">
-            <Label id="upload-mode-label">{t('up.mode')}</Label>
-            <Segmented id="upload-mode" label={t('up.mode')} value={mode} onChange={(v) => { setMode(v); setSummary(null); }} className="w-full"
-              options={[{ value: 'append', label: t('up.append') }, { value: 'replace', label: t('up.replace') }]} />
-            <p className="text-xs text-muted">{t(mode === 'append' ? 'up.appendHint' : 'up.replaceHint', { n: fmt(layer.featureCount) })}</p>
-          </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <fieldset className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <legend className="mb-1.5 text-sm font-medium text-heading">{t('up.mode')}</legend>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-default p-1">
+              {MODES.map(({ value, label, Icon, tone }) => (
+                <label key={value} className={cn('flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md text-sm text-muted transition-colors focus-within:ring-2 focus-within:ring-focus hover:text-heading',
+                  'has-checked:bg-surface has-checked:font-medium has-checked:shadow-sm', tone === 'danger' ? 'has-checked:text-danger' : 'has-checked:text-heading')}>
+                  <input type="radio" name="upload-mode" value={value} checked={mode === value} aria-label={t(label)} className="sr-only"
+                    onChange={() => { setMode(value); setSummary(null); }} />
+                  <Icon className="size-3.5 shrink-0" aria-hidden />{t(label)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <NumberField isRequired minValue={1900} maxValue={2100} value={tahun} onChange={(v) => Number.isFinite(v) && setTahun(v)}
-            formatOptions={{ useGrouping: false }} className="flex flex-col gap-2">
+            formatOptions={{ useGrouping: false }} className="flex w-28 shrink-0 flex-col gap-1.5">
             <Label htmlFor="upload-tahun">{t('data.tahunData')}</Label>
-            <NumberField.Group><NumberField.Input id="upload-tahun" /></NumberField.Group>
-            <p className="text-xs text-muted">{t('up.yearHint')}</p>
+            <NumberField.Group className="h-10"><NumberField.Input id="upload-tahun" /></NumberField.Group>
           </NumberField>
         </div>
+        <p className={cn('text-xs', mode === 'replace' ? 'text-danger' : 'text-muted')}>
+          {t(mode === 'append' ? 'up.appendHint' : 'up.replaceHint', { n: fmt(layer.featureCount) })} {t('up.yearHint')}
+        </p>
         </section>
 
         {summary && (
@@ -217,7 +206,7 @@ export function ColumnMap({ fields, columns, sample, value, onChange }: {
               </Select>
               {issues[f.key] ? (
                 <span className="text-xs text-danger">
-                  {f.type === 'select' ? t('up.mapNotOption', { n: fmt(issues[f.key]!), opts: (f.options ?? []).join(', ') })
+                  {f.type === 'select' ? t('up.mapNotOption', { n: fmt(issues[f.key]!), opts: f.options!.join(', ') }) /* Pilihan tanpa opsi menerima nilai apa pun (validRaw), jadi isu Pilihan selalu punya opsi */
                     : t('up.mapNotType', { n: fmt(issues[f.key]!), type: t(`fld.type.${f.type}`).toLowerCase() })}
                 </span>
               ) : (
@@ -240,19 +229,102 @@ const Stat = ({ label, value }: { label: string; value: string }) => (
   </Card>
 );
 
+/** Mode simpan: dua pilihan sebaris; Ganti Semua bernada bahaya karena menghapus fitur yang ada. */
+const MODES = [
+  { value: 'append', label: 'up.append', Icon: Plus, tone: 'accent' },
+  { value: 'replace', label: 'up.replace', Icon: ArrowRotateLeft, tone: 'danger' },
+] as const;
+
+/** Langkah unggah: nomor (centang bila selesai) + nama, dihubungkan garis yang mengisi lebar sampai ujung kanan. */
 function Stepper({ step, labels, label: name }: { step: number; labels: string[]; label: string }) {
   return (
-    <ol className="relative grid grid-cols-3 gap-2" aria-label={name}>
+    <ol className="flex w-full items-center gap-2 text-xs" aria-label={name}>
       {labels.map((label, i) => (
-        <li key={label} aria-current={i === step ? 'step' : undefined} className="flex flex-col gap-2">
-          {/* Langkah selesai = penuh, langkah aktif = separuh, sisanya kosong. */}
-          <ProgressBar aria-hidden value={i < step ? 100 : i === step ? 50 : 0} size="sm">
-            <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
-          </ProgressBar>
-          <span className={cn('text-xs', i === step ? 'font-medium text-heading' : i < step ? 'font-medium text-foreground' : 'text-muted')}>{i + 1}. {label}</span>
+        <li key={label} aria-current={i === step ? 'step' : undefined} className={cn('flex items-center gap-2', i > 0 && 'min-w-0 flex-1')}>
+          {i > 0 && <span aria-hidden className={cn('h-px min-w-4 flex-1', i <= step ? 'bg-accent' : 'bg-separator')} />}
+          <span aria-hidden className={cn('grid size-5 place-items-center rounded-full text-[11px] font-medium tabular-nums',
+            i < step ? 'bg-accent text-accent-foreground' : i === step ? 'border border-accent text-accent' : 'border border-separator text-muted')}>
+            {i < step ? <Check className="size-3" /> : i + 1}
+          </span>
+          <span className={cn('whitespace-nowrap', i === step ? 'font-medium text-heading' : i < step ? 'text-foreground' : 'text-muted')}>{label}</span>
         </li>
       ))}
     </ol>
+  );
+}
+
+const ACCEPT = '.zip,.shp,.shx,.dbf,.prj,.cpg,.geojson,.json,.csv,application/zip,application/geo+json,application/json,text/csv';
+const FORMATS = [['up.fmt.shp', 'up.fmt.shpReq', FileZipper, '.zip .shp'], ['up.fmt.geojson', 'up.fmt.geojsonReq', FileCode, '.geojson .json'], ['up.fmt.csv', 'up.fmt.csvReq', LayoutCells, '.csv']] as const;
+
+/**
+ * Pemilih berkas spasial (Shapefile .zip atau .shp/.shx/.dbf/.prj lepas, GeoJSON, CSV): satu baris seret-lepas dengan
+ * tombol Pilih Berkas, lalu baris berkas terpilih (format, nama, ukuran, Ganti). Komponen Shapefile lepas digabung jadi
+ * satu .zip di browser. Panduan tiga format tampil sebagai kartu ringkas hanya sebelum berkas dipilih.
+ * Dipakai Unggah Data dan Layer Baru.
+ */
+export function FilePicker({ file, onPick }: { file: File | null; onPick: (f?: File) => void }) {
+  const t = useT();
+  const [drag, setDrag] = useState(false);
+  // Komponen Shapefile lepas dizip dulu (async); berkas lain langsung dipilih.
+  const take = (list: FileList | null) => {
+    const files = [...(list ?? [])];
+    if (files.some((f) => SHP_PARTS.test(f.name))) void bundleUpload(files).then(onPick);
+    else onPick(files[0]);
+  };
+  const input = <input type="file" multiple accept={ACCEPT} className="sr-only" aria-label={t('up.file')} onChange={(e) => take(e.target.files)} />;
+  return (
+    <div className="flex flex-col gap-2" onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+      onDrop={(e) => { e.preventDefault(); setDrag(false); take(e.dataTransfer.files); }}>
+      {file ? (
+        <div className={cn('flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors', drag ? 'border-accent bg-accent/5' : 'border-separator')}>
+          <span className="grid h-8 min-w-12 place-items-center rounded-md bg-default px-1.5 font-mono text-[11px] font-medium text-heading uppercase">
+            {file.name.split('.').pop()}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium text-heading" title={file.name}>{file.name}</span>
+            <span className="text-xs text-muted tabular-nums">{fileSize(file.size)}</span>
+          </span>
+          <label className={cn(buttonVariants({ variant: 'tertiary', size: 'sm' }), 'cursor-pointer focus-within:ring-2 focus-within:ring-focus')}>
+            {t('up.change')}{input}
+          </label>
+        </div>
+      ) : (
+        // Seluruh area = tombol pemilih berkas (label), jadi tidak perlu tombol terpisah.
+        <label className={cn('group flex cursor-pointer flex-col items-center gap-2.5 rounded-xl border border-dashed px-4 py-6 text-center transition-colors focus-within:ring-2 focus-within:ring-focus',
+          drag ? 'border-accent bg-accent/5' : 'border-field-border bg-default/30 hover:border-accent/60 hover:bg-default/50')}>
+          <span aria-hidden className={cn('grid size-10 place-items-center rounded-full bg-surface shadow-sm ring-1 ring-separator transition-colors group-hover:text-accent', drag ? 'text-accent' : 'text-muted')}>
+            <ArrowUpFromSquare className="size-[18px]" />
+          </span>
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm text-heading">{drag ? t('up.drop') : <><span className="font-medium text-accent group-hover:underline">{t('up.choose')}</span> {t('up.drag')}</>}</span>
+            <span className="text-xs text-muted">{t('up.accepts')}</span>
+          </span>
+          {input}
+        </label>
+      )}
+      {!file && (
+        <>
+          {/* Ketentuan format dilipat (details bawaan browser): dibuka bila perlu, daftar bergulir bila sempit. */}
+          <details className="group/fmt rounded-xl border border-separator text-xs">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-2 font-medium text-heading hover:bg-default/40 [&::-webkit-details-marker]:hidden">
+            {t('up.formats')}
+            <ChevronDown className="size-3.5 shrink-0 text-muted transition-transform group-open/fmt:rotate-180" aria-hidden />
+          </summary>
+          <ul aria-label={t('up.formats')} className="max-h-40 divide-y divide-separator overflow-y-auto border-t border-separator">
+            {FORMATS.map(([name, req, Icon, ext]) => (
+              <li key={name} className="flex items-center gap-3 px-3 py-2.5">
+                <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-md bg-default text-muted"><Icon className="size-3.5" /></span>
+                <span className="w-20 shrink-0 font-medium text-heading">{t(name)}</span>
+                <span className="min-w-0 flex-1 text-muted">{t(req)}</span>
+                <code className="hidden shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[11px] text-foreground sm:block">{ext}</code>
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-separator px-3 py-2 text-muted">{t('up.req.crs')}</p>
+          </details>
+        </>
+      )}
+    </div>
   );
 }
 

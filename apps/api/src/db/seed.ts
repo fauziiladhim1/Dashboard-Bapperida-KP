@@ -2,7 +2,7 @@ import { hash, verify } from '@node-rs/argon2';
 import type { Sql } from './client.js';
 import { FUNGSI_JALAN } from './parse.js';
 
-type Field = { key: string; label: string; type: 'text' | 'number' | 'select'; options?: string[]; required?: boolean };
+type Field = { key: string; label: string; type: 'text' | 'number' | 'integer' | 'select'; options?: string[]; required?: boolean };
 export type LayerSeed = {
   slug: string;
   name: string;
@@ -95,7 +95,7 @@ const TUTUPAN_COLORS = [
 const KS_SOSBUD = rgb(197, 0, 255);
 const KS_EKONOMI = rgb(255, 0, 197);
 const KS_SDA = rgb(137, 68, 68);
-/** Kelas kondisi ruas dari km survei (ambang 20%, fungsi SQL ruas_kelas); ruas tanpa data survei = Belum Disurvei. */
+/** Kelas kondisi ruas (atribut `kondisi`; impor DD-1 menghitungnya dari km survei lewat fungsi SQL ruas_kelas, ambang 20%). */
 const KONDISI_JALAN = ['Baik', 'Sedang', 'Rusak Ringan', 'Rusak Berat', 'Belum Disurvei'];
 const UTILITAS = ['Air Bersih', 'Persampahan', 'Drainase', 'Listrik', 'Telekomunikasi', 'Kesehatan', 'Pendidikan', 'Peribadatan', 'Pemerintahan', 'Perdagangan', 'Pos'];
 const STRATEGIS = ['SRS', 'Aerotropolis', 'Penyangga KSPN Borobudur', 'Geopark'];
@@ -166,16 +166,16 @@ export const LAYERS: LayerSeed[] = [
     crs: UTM49S,
   })),
   {
-    // Geometri SK Jalan Kabupaten (415 ruas). Kondisi & km per kondisi dihitung saat query dari tabel survei `ruas_jalan`
-    // (ruas_props, join nama ruas): field `kondisi` hanya tampil (terkunci di form, untuk urgensi dokumentasi); nilai kiriman
-    // dan atribut SHP diabaikan.
+    // Geometri SK Jalan Kabupaten (415 ruas) + kondisi DPUPKP (tahun survei = Tahun Data, migrasi 043). Sejak migrasi 042 `kondisi` atribut biasa
+    // (diedit di Data); rincian km per kondisi tidak disimpan.
     slug: 'jalan-kabupaten', name: 'Ruas Jalan Kabupaten', category: 'Infrastruktur', geomType: 'LineString',
     style: { color: '#DE533C', classField: 'kondisi', ordinal: KONDISI_JALAN, classes: palette(KONDISI_JALAN, ['#16A34A', '#F59E0B', '#F97316', '#DC2626', '#9CA3AF']) },
     fields: [
       text('nama_ruas', 'Nama Ruas', true), text('nomor_ruas', 'Nomor Ruas'), select('fungsi', 'Fungsi Jalan', FUNGSI_JALAN, false),
-      text('kapanewon', 'Kapanewon'), num('panjang_km', 'Panjang (km)'), select('kondisi', 'Kondisi', KONDISI_JALAN, false),
+      text('kapanewon', 'Kapanewon'), num('panjang_km', 'Panjang (km)'),
+      select('kondisi', 'Kondisi', KONDISI_JALAN, false),
     ],
-    sumber: 'SK Jalan Kabupaten Kulon Progo (Draft Final rev3), DPUPKP; kondisi dari survei ruas DPUPKP',
+    sumber: 'SK Jalan Kabupaten Kulon Progo (Draft Final rev3), DPUPKP; kondisi dari FORM DD-1 DPUPKP (DD1.xlsx)',
     crs: WGS84,
   },
   {
@@ -210,7 +210,7 @@ export const LAYERS: LayerSeed[] = [
     slug: 'utilitas-umum', name: 'Kelengkapan Utilitas Umum', category: 'Infrastruktur', geomType: 'Point',
     style: { color: '#0891B2', classField: 'jenis', classes: palette(UTILITAS, ['#0EA5E9', '#78716C', '#6366F1', '#EAB308', '#A855F7', '#EF4444', '#22C55E', '#14B8A6', '#1D4ED8', '#F97316', '#DB2777']) },
     fields: [text('nama', 'Nama', true), select('jenis', 'Jenis Utilitas', UTILITAS), select('kondisi', 'Kondisi', ['Baik', 'Rusak'], false)],
-    sumber: 'Peta Rupabumi Indonesia 1:25.000, Badan Informasi Geospasial',
+    sumber: 'Peta Rupabumi Indonesia 1:25.000 (InaGeoportal), Badan Informasi Geospasial',
     skala: '1:25.000', crs: WGS84,
   },
   {
@@ -241,9 +241,9 @@ export const LAYERS: LayerSeed[] = [
     crs: UTM49S, tanggal: '26 Februari 2025',
   },
   {
-    // Poligon per RT dari tabel lampiran SK (peta SK hanya gambar): lingkaran seluas `luas_ha` di titik koordinat RT,
-    // jadi luas & letak sesuai SK, bentuk batasnya perkiraan. Ganti dengan SHP deliniasi DPUPKP bila tersedia.
-    slug: 'kawasan-kumuh', name: 'Kawasan Kumuh 2025-2029', category: 'Permukiman', geomType: 'Polygon',
+    // Titik per RT di koordinat tabel lampiran SK (peta SK hanya gambar); luas kawasan di atribut `luas_ha`.
+    // Ganti dengan poligon SHP deliniasi DPUPKP bila tersedia.
+    slug: 'kawasan-kumuh', name: 'Kawasan Kumuh 2025-2029', category: 'Permukiman', geomType: 'Point',
     style: { color: '#881337', classField: 'kawasan', classes: palette(KAWASAN_KUMUH, ['#DC2626', '#EA580C', '#D97706', '#9333EA', '#DB2777', '#0891B2', '#4D7C0F']) },
     fields: [
       select('kawasan', 'Kawasan', KAWASAN_KUMUH), text('rt_rw', 'RT/RW'), text('kalurahan', 'Kalurahan'), text('kapanewon', 'Kapanewon'),

@@ -48,7 +48,7 @@ Daftar ini mengikuti tabel `layers` per Desember 2026 (15 layer data + 3 layer c
 | Potensi Bencana (`potensi-bencana`) | Kebencanaan | Poligon | `jenis_bahaya`, **`kelas`**, `luas_ha` | 1.261 |
 | Destinasi Pariwisata (`destinasi-pariwisata`) | Pariwisata | Titik | `nama`, **`kawasan`** (KPPD/KSPD) | 140 |
 | Geoheritage Geopark (`geopark`) | Pariwisata | Poligon | **`geosite`**, `kalurahan`, `kecamatan` | 5 |
-| Kawasan Kumuh 2025-2029 (`kawasan-kumuh`) | Permukiman | Poligon | **`kawasan`**, `tingkat`, `prioritas` | 68 |
+| Kawasan Kumuh 2025-2029 (`kawasan-kumuh`) | Permukiman | Titik | **`kawasan`**, `tingkat`, `prioritas` | 68 |
 | Penduduk Miskin (`penduduk-miskin`) | Sosial | Poligon | `kalurahan`, `tahun`, `jumlah` | 264 |
 | Kawasan Aerotropolis (`aerotropolis`) | Tata Ruang | Poligon | **`zona`**, `pola`, `luas_ha` | 7 |
 | Kawasan Strategis (`kawasan-strategis`) | Tata Ruang | Poligon | **`nama`**, `jenis`, `kalurahan`, `kecamatan` | 4 |

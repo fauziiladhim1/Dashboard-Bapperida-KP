@@ -13,8 +13,8 @@ import { featuresRouter } from './modules/features.js';
 import { kpiRouter } from './modules/kpi.js';
 import { layersRouter } from './modules/layers.js';
 import { statsRouter } from './modules/stats.js';
-import { tabularRouter } from './modules/tabular.js';
 import { tilesRouter } from './modules/tiles.js';
+import { inariskRouter } from './modules/inarisk.js';
 import { uploadRouter } from './modules/upload.js';
 import { usersRouter } from './modules/users.js';
 import { settingsRouter } from './modules/settings.js';
@@ -56,18 +56,18 @@ export const createApp = ({ sql, env, limits, log }: Options): Express => {
   api.post('/auth/login', limiter(l.loginEmail, AUTH_MSG, true, (req) => `email:${String(req.body?.email).toLowerCase()}`));
   // Auth ketat dan hanya menghitung percobaan gagal (anti brute-force).
   api.use('/auth', limiter(l.auth, AUTH_MSG, true),
-    authRouter({ sql, secret: env.JWT_SECRET, secure: env.NODE_ENV === 'production', requireAuth: auth,
-      managedEmail: env.SEED_ADMIN_PASSWORD ? env.SEED_ADMIN_EMAIL : undefined }));
+    authRouter({ sql, secret: env.JWT_SECRET, secure: env.NODE_ENV === 'production', requireAuth: auth }));
 
   api.use(auth);
   api.use(['/layers/:slug/upload', '/features/:id/media'], limiter(l.upload, 'Batas upload tercapai, coba lagi nanti'));
   api.use('/users', usersRouter(sql));
   api.use('/audit', auditRouter(sql));
+  // Raster InaRISK lewat salinan DB (path /tiles/: lepas dari limiter global, sama dengan vector tile).
+  api.use('/tiles/inarisk', inariskRouter(sql));
   api.use('/tiles', tilesRouter(sql));
   api.use('/stats', statsRouter(sql));
   api.use('/kpi', kpiRouter(sql));
   api.use('/settings', settingsRouter(sql));
-  api.use('/tables', tabularRouter(sql));
   api.use('/layers', layersRouter(sql, env.UPLOAD_DIR));
   api.use(featuresRouter(sql, env.UPLOAD_DIR));
   api.use(uploadRouter(sql, env.UPLOAD_DIR));

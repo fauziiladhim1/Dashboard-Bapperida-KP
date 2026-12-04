@@ -12,6 +12,7 @@ import { UserLocation, type Fix } from '@/components/map/UserLocation';
 import { Buildings3D } from '@/components/map/Buildings3D';
 import { ScaleCoords } from '@/components/map/ScaleCoords';
 import { HazardRaster, identify, kelasOf, type Boundary } from '@/components/map/HazardRaster';
+import { ExposureOverlay, isKind, KIND_LABEL, KIND_UNIT, OBJ_COLOR, ZONE_COLOR } from '@/components/map/ExposureOverlay';
 import { featureLabel, gmapsUrl, HoverTip, labelKey, LegendSymbol, POPUP, PopupCard, rowClass, searchByName } from '@/components/map/MapOverlays';
 import { Collapse, EASE, Toggle } from '@/components/common/motion';
 import { KecamatanSelect } from '@/components/common/KecamatanSelect';
@@ -29,7 +30,7 @@ import { showValue } from '@/lib/field-types';
 import { usePrefs, useT } from '@/lib/prefs';
 import { cn, sentenceCase } from '@/lib/utils';
 import { isTimed, latestVersions, patchParams, pickYear, useYear, yearGaps, type YearGap } from '@/lib/year-range';
-import type { Layer, MediaItem } from '@/lib/types';
+import type { ExposureKind, ExposureObject, ExposureObjects, Layer, MediaItem } from '@/lib/types';
 import { hasDocs, urgencyOf } from '@/lib/urgency';
 import { useSettings } from '@/lib/settings';
 import { UrgencyBadge } from '@/components/common/UrgencyBadge';
@@ -92,8 +93,7 @@ export default function PetaPage() {
     // Potensi bencana digambar sebagai raster InaRISK (bukan layer vektor): nyalakan barisnya. `?bahaya=` = nama jenis
     // dari DB (`jenis_bahaya`, sama dengan label ID `map.hz.*`, mis. "Tanah Longsor" -> longsor); kosong/tidak dikenal = multi-bahaya.
     if (layer.slug === HAZARD_SLUG) {
-      const jenis = params.get('bahaya')?.toLocaleLowerCase('id');
-      setHazard(HAZARDS.find((h) => jenis && DICT.id[`map.hz.${h.id}`].toLocaleLowerCase('id') === jenis)?.id ?? 'multi');
+      setHazard(hazardIdOf(params.get('bahaya')));
       setHazardOn(true);
     }
     if (target && flyTo) setSelected({ id: target, layer, ...flyTo });
@@ -151,6 +151,25 @@ export default function PetaPage() {
   const [hazardPick, setHazardPick] = useState<{ lng: number; lat: number } | null>(null);
   const service = HAZARDS.find((h) => h.id === hazard)!.service;
 
+  // Analisis keterpaparan dari Ringkasan (?analisis=keterpaparan&bahaya=&objek=): satu layer hasil overlay (zona Tinggi ∩ objek).
+  // Raster InaRISK & layer sumber tidak ikut dinyalakan (tumpukan transparan sulit dibaca); klik objek = variabel penentunya.
+  const objek = params.get('objek');
+  const exp: { jenis: string; kind: ExposureKind } | null =
+    params.get('analisis') === 'keterpaparan' && params.get('bahaya') && isKind(objek) ? { jenis: params.get('bahaya')!, kind: objek } : null;
+  const expQ = useQuery({ queryKey: ['exposure-objects', exp?.jenis, exp?.kind, kecamatan], enabled: !!exp,
+    queryFn: () => endpoints.exposureObjects(exp!.jenis, exp!.kind, kecamatan) });
+  const expLayer = layers.data?.find((l) => l.slug === expQ.data?.layer);
+  const [expPick, setExpPick] = useState<{ i: number; lng: number; lat: number } | null>(null);
+  // Pilihan baris "Analisis Keterpaparan" di panel selagi overlay mati; menyala = parameter URL yang sama dengan tautan Ringkasan.
+  const [expDraft, setExpDraft] = useState<{ jenis: string; kind: ExposureKind }>({ jenis: 'Multi-Bahaya', kind: 'sekolah' });
+  const expSel = exp ?? expDraft;
+  const openExp = (v: { jenis: string; kind: ExposureKind }) => { setExpPick(null); setParams((p) => patchParams(p, { analisis: 'keterpaparan', bahaya: v.jenis, objek: v.kind }), { replace: true }); };
+  const pickExp = (v: Partial<{ jenis: string; kind: ExposureKind }>) => (exp ? openExp({ ...exp, ...v }) : setExpDraft((d) => ({ ...d, ...v })));
+  const expJenis = useQuery({ queryKey: ['exposure', kecamatan], queryFn: () => endpoints.exposure(kecamatan), staleTime: 5 * 60_000 });
+  const onExpPick = useCallback((i: number, p: { lng: number; lat: number }) => { setSelected(null); setExpPick({ i, ...p }); }, []);
+  const closeExp = () => { setExpPick(null); setExpDraft(exp!); // hanya dipanggil saat analisis menyala
+    setParams((p) => patchParams(p, { analisis: null, bahaya: null, objek: null }), { replace: true }); };
+
   const onFeatureClick = useCallback((f: MapGeoJSONFeature, layer: Layer, p: { lng: number; lat: number }) => {
     // Raster bahaya menyala: klik di area batas administrasi membuka nilai bahaya (HazardRaster), bukan popup kalurahan.
     // Sedang menggambar: klik peta menambah titik gambar, bukan membuka popup fitur di bawahnya.
@@ -182,19 +201,7 @@ export default function PetaPage() {
     <Collapse open={hazardOn}>
       <div className="flex flex-col gap-3 pt-3 pb-1">
         {/* Sama dengan dropdown lain: terbuka ke bawah, dibalik ke atas bila ruang di bawah tidak cukup (mis. dekat dasar panel). */}
-        <Select aria-label={t('map.hazardType')} selectedKey={hazard} onSelectionChange={(k) => k !== null && setHazard(k as HazardId)}>
-          <Select.Trigger className="min-h-9 gap-2 bg-surface text-sm text-heading">
-            <Select.Value className="min-w-0 break-words font-medium" />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox items={HAZARDS.map((h) => ({ id: h.id, name: t(`map.hz.${h.id}`) }))}>
-              {(it: { id: string; name: string }) => (
-                <ListBox.Item id={it.id} textValue={it.name}>{it.name}<ListBox.ItemIndicator /></ListBox.Item>
-              )}
-            </ListBox>
-          </Select.Popover>
-        </Select>
+        <PanelSelect label={t('map.hazardType')} value={hazard} onChange={(k) => setHazard(k as HazardId)} items={HAZARDS.map((h) => ({ id: h.id, name: t(`map.hz.${h.id}`) }))} />
         <Opacity value={hazardOpacity} onChange={setHazardOpacity} label={t('map.opacityOf', { name: t('map.hazard') })} />
         {/* Skala ordinal satu baris, kiri ke kanan Rendah → Tinggi; rentang indeks sama dengan `kelasOf` (sepertiga 0–1). */}
         <div className="rounded-control bg-default/60 p-3">
@@ -213,6 +220,25 @@ export default function PetaPage() {
       </div>
     </Collapse>
   </div>
+  );
+
+  const expRow = (
+    <div className={rowClass(!!exp)}>
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span className="flex min-w-0 items-center gap-3">
+          <LegendSymbol color={OBJ_COLOR} geom="Point" />
+          <span className="break-words font-medium text-heading">{t('map.exp.title')}</span>
+        </span>
+        <Toggle checked={!!exp} onChange={(on) => (on ? openExp(expSel) : closeExp())} label={t('map.show', { name: t('map.exp.title') })} />
+      </div>
+      <div className="flex flex-col gap-2 pt-3 pb-1">
+        <PanelSelect label={t('map.exp.hazard')} value={expSel.jenis} onChange={(jenis) => pickExp({ jenis })}
+          items={(expJenis.data?.map((r) => r.jenis) ?? [expSel.jenis]).map((j) => ({ id: j, name: j }))} />
+        <PanelSelect label={t('map.exp.objectType')} value={expSel.kind} onChange={(k) => pickExp({ kind: k as ExposureKind })}
+          items={Object.entries(KIND_LABEL).map(([id, k]) => ({ id, name: t(k) }))} />
+        <p className="text-xs text-muted">{t('map.exp.rowHint')}</p>
+      </div>
+    </div>
   );
 
   const panel = (
@@ -236,6 +262,8 @@ export default function PetaPage() {
           {hazardRow}
         </section>
       )}
+      {/* Analisis paling bawah: turunan dari layer di atasnya (zona bahaya × objek). */}
+      <section className="border-t border-separator pb-3"><p className="px-3 pt-4 pb-2 text-xs font-medium text-nav-section">{t('map.analysis')}</p>{expRow}</section>
     </LayerPanel>
   );
 
@@ -265,11 +293,24 @@ export default function PetaPage() {
             <FeaturePopup selected={selected} tahun={tahun} onClose={() => setSelected(null)} />
           </MapPopup>
         )}
+        {exp && expQ.data && <ExposureOverlay data={expQ.data} kind={exp.kind} onPick={onExpPick} />}
+        {exp && expQ.data && expPick && expQ.data.rows[expPick.i] && (
+          <MapPopup longitude={expPick.lng} latitude={expPick.lat} onClose={() => setExpPick(null)} closeOnClick={false} className={POPUP}>
+            <ExposurePopup row={expQ.data.rows[expPick.i]!} data={expQ.data} jenis={exp.jenis} kind={exp.kind} layerName={expLayer?.name ?? expQ.data.layer}
+              service={HAZARDS.find((h) => h.id === hazardIdOf(exp.jenis))!.service} at={expPick}
+              onClose={() => setExpPick(null)}
+              onOpen={expLayer && (() => { const r = expQ.data.rows[expPick.i]!; setExpPick(null); setSelected({ id: r.id, layer: expLayer, lng: expPick.lng, lat: expPick.lat }); })} />
+          </MapPopup>
+        )}
         {draft && (
           <DrawTool draft={draft} onChange={setDraft} onCancel={() => setDraft(null)} onFinish={onDrawFinish} />
         )}
       </Map>
       {hover && <HoverTip hover={hover} layers={layers.data ?? []} />}
+      {exp && (
+        <ExposurePanel jenis={exp.jenis} kind={exp.kind} kecamatan={kecamatan} data={expQ.data} pending={expQ.isPending} error={expQ.error?.message}
+          layerName={expLayer?.name ?? expQ.data?.layer} onClose={closeExp} />
+      )}
 
       {/* Peta penuh di belakang sidebar melayang; panel layer mulai 32px di kanan sidebar (celah untuk tab perkecil/perbesar 24px). */}
       <div className="absolute top-4 left-4 z-30 hidden transition-[left] duration-200 md:block lg:left-[calc(var(--sidebar-offset)+2rem)]">
@@ -483,7 +524,7 @@ export const popupRows = (layer: Layer, p: Record<string, unknown>): [string, un
   const sk = layer.fields.some((f) => f.key === 'kapanewon');
   const region = sk ? ['kapanewon'] : WILAYAH;
   const skip = (k: string) => k === title || k === layer.style?.classField || CONDITION_KM.includes(k)
-    || MEASURE_KEYS.includes(k) || region.includes(k) || (k === 'kecamatan' && sk) || k === 'tahun_survei'
+    || MEASURE_KEYS.includes(k) || region.includes(k) || (k === 'kecamatan' && sk)
     // Sumber & tanggal ambil sudah di catatan sumber popup.
     || k === 'sumber' || k === 'tanggal_ambil';
   const keep = (k: string) => !empty(p[k]) || WILAYAH.includes(k) || !!layer.fields.find((f) => f.key === k)?.required;
@@ -491,8 +532,7 @@ export const popupRows = (layer: Layer, p: Record<string, unknown>): [string, un
   // (kolom impor) tetap tampil seperti biasa; kunci skema yang dimatikan tidak muncul lagi lewat jalur ini.
   const fixed = activeFields(layer).filter((f) => f.popup !== false).map((f) => f.key).filter((k) => !skip(k));
   const extra = Object.keys(p).filter((k) => !layer.fields.some((f) => f.key === k) && !skip(k) && !HIDDEN_ATTR.test(k));
-  const survey = empty(p.tahun_survei) ? [] : ['tahun_survei'];
-  return [...survey, ...fixed, ...extra, ...region].filter(keep).map((k) => [k, empty(p[k]) ? null : p[k]]);
+  return [...fixed, ...extra, ...region].filter(keep).map((k) => [k, empty(p[k]) ? null : p[k]]);
 };
 /** Satuan dari akhiran kunci atribut. */
 const UNIT: [RegExp, string][] = [[/_m$/, 'm'], [/_km$/, 'km'], [/_ha$/, 'ha'], [/_watt$/, 'W'], [/_va$/, 'VA']];
@@ -500,7 +540,7 @@ const UNIT: [RegExp, string][] = [[/_m$/, 'm'], [/_km$/, 'km'], [/_ha$/, 'ha'], 
 const PLAIN_NUM = /^(tahun|tahun_.+|kode|no_.+)$/;
 
 /** Label kolom yang ditambahkan sistem (tidak ada di `layer.fields`). */
-const SYSTEM_LABEL: Record<string, string> = { kecamatan: 'Kecamatan', kalurahan: 'Kalurahan', desa: 'Kelurahan/Desa', keterangan: 'Keterangan', luas_ha: 'Luas (ha)', tahun_survei: 'Tahun survei' };
+const SYSTEM_LABEL: Record<string, string> = { kecamatan: 'Kecamatan', kalurahan: 'Kalurahan', desa: 'Kelurahan/Desa', keterangan: 'Keterangan', luas_ha: 'Luas (ha)' };
 const prettyKey = (k: string) => SYSTEM_LABEL[k] ?? k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
 const attrValue = (layer: Layer, k: string, v: unknown) => {
@@ -561,6 +601,111 @@ const POPUP_BTN = 'h-7 min-h-7 gap-1.5 rounded-lg px-3 text-xs font-medium';
 const POPUP_BTN_2ND = 'border border-heading/45 bg-transparent text-heading hover:border-heading hover:bg-heading/[0.06]!';
 
 type Row = [key: string, label: string, value: ReactNode];
+
+/** Dropdown ringkas panel layer (jenis bahaya, objek analisis). */
+function PanelSelect({ label, value, onChange, items }: { label: string; value: string; onChange: (k: string) => void; items: { id: string; name: string }[] }) {
+  return (
+    <Select aria-label={label} selectedKey={value} onSelectionChange={(k) => k !== null && onChange(String(k))}>
+      <Select.Trigger className="min-h-9 gap-2 bg-surface text-sm text-heading">
+        <Select.Value className="min-w-0 break-words font-medium" />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox items={items}>
+          {(it: { id: string; name: string }) => (
+            <ListBox.Item id={it.id} textValue={it.name}>{it.name}<ListBox.ItemIndicator /></ListBox.Item>
+          )}
+        </ListBox>
+      </Select.Popover>
+    </Select>
+  );
+}
+
+/** Jenis bahaya DB (`jenis_bahaya`, sama dengan label ID `map.hz.*`, mis. "Tanah Longsor") -> layanan raster; tak dikenal = multi-bahaya. */
+const hazardIdOf = (jenis?: string | null): HazardId => {
+  const j = jenis?.toLocaleLowerCase('id');
+  return HAZARDS.find((h) => j && DICT.id[`map.hz.${h.id}`].toLocaleLowerCase('id') === j)?.id ?? 'multi';
+};
+
+/** Kriteria objek analisis: nama layer sumber + saringan atribut (mis. "Kelengkapan Utilitas Umum (jenis = Pendidikan)"). */
+const objCriteria = (layerName: string, d: ExposureObjects) => `${layerName}${d.field ? ` (${d.field} = ${d.nilai})` : ''}`;
+
+/**
+ * Panel analisis keterpaparan (kanan atas peta): jumlah objek terpapar & total km/ha, variabel penentu analisis (zona,
+ * objek, metode, wilayah), dan legenda overlay. Tutup = overlay & parameter URL analisis dibuang.
+ */
+function ExposurePanel({ jenis, kind, kecamatan, data, pending, error, layerName, onClose }: { jenis: string; kind: ExposureKind; kecamatan?: string;
+  data?: ExposureObjects; pending: boolean; error?: string; layerName?: string; onClose: () => void }) {
+  const t = useT();
+  const unit = KIND_UNIT[kind];
+  // Jumlah & ukuran dari API (seluruh objek), bukan dari `rows` yang dipotong 2000.
+  const total = data?.totalNilai ?? (data?.rows ?? []).reduce((n, r) => n + (r.nilai ?? 0), 0);
+  const count = data?.total ?? data?.rows.length ?? 0;
+  return (
+    <section aria-labelledby="exp-title" className="absolute top-18 right-4 z-30 w-80 max-w-[calc(100%-2rem)] rounded-2xl bg-surface p-4 shadow-float">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted">{t('map.exp.title')}</p>
+          <h2 id="exp-title" className="text-sm font-medium text-heading">{t('ins.listTitle', { what: t(KIND_LABEL[kind]), jenis })}</h2>
+        </div>
+        <CloseButton aria-label={t('map.exp.close')} onPress={onClose} />
+      </div>
+      {error ? <p className="mt-3 text-xs text-danger">{error}</p> : pending || !data ? <p className="mt-3 text-xs text-muted">{t('common.loading')}</p> : (
+        <>
+          <p className="mt-3 flex items-baseline gap-2">
+            <span className="font-heading text-2xl font-medium text-danger tabular-nums">{fmt(count)}</span>
+            <span className="text-xs text-muted">{t('map.exp.count')}{unit && `, ${fmt(Math.round(total * 10) / 10)} ${unit} ${t('map.exp.insideZone')}`}</span>
+          </p>
+          <dl className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+            <dt className="text-muted">{t('map.exp.zone')}</dt><dd className="text-heading">{t('map.exp.zoneVal', { jenis })}</dd>
+            {data.tanggal && <><dt className="text-muted">{t('map.exp.taken')}</dt>
+              <dd className="text-heading">{t('map.exp.takenVal', { tanggal: fmtDate(data.tanggal) })}</dd></>}
+            <dt className="text-muted">{t('map.exp.object')}</dt><dd className="text-heading">{objCriteria(layerName!, data)}</dd>
+            <dt className="text-muted">{t('map.exp.method')}</dt><dd className="text-heading">{t('map.exp.methodVal')}{unit && ` ${t('ins.measureNote', { unit })}`}</dd>
+            {kecamatan && <><dt className="text-muted">{t('map.exp.area')}</dt><dd className="text-heading">{kecamatan}</dd></>}
+          </dl>
+          <ul className="mt-3 flex flex-col gap-1.5 border-t border-separator pt-3 text-xs text-foreground">
+            <li className="flex items-center gap-2"><span aria-hidden className="size-3.5 rounded-sm border" style={{ borderColor: ZONE_COLOR, backgroundColor: `${ZONE_COLOR}4D` }} />{t('map.exp.legendZone')}</li>
+            <li className="flex items-center gap-2"><span aria-hidden className="size-3.5 rounded-full border-2 border-white" style={{ backgroundColor: OBJ_COLOR }} />{t('map.exp.legendObj')}</li>
+          </ul>
+          {count > data.rows.length && <p className="mt-3 text-xs text-warning">{t('map.exp.capped', { n: fmt(data.rows.length) })}</p>}
+          <p className="mt-3 text-xs text-muted">{t('map.exp.hint')}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Popup objek terpapar: variabel penentu analisis untuk objek itu; "Buka atribut" = popup fitur biasa dari layer sumbernya. */
+function ExposurePopup({ row, data, jenis, kind, layerName, service, at, onClose, onOpen }: { row: ExposureObject; data: ExposureObjects; jenis: string; kind: ExposureKind;
+  layerName: string; service: string; at: { lng: number; lat: number }; onClose: () => void; onOpen?: () => void }) {
+  const t = useT();
+  const unit = KIND_UNIT[kind];
+  // Nilai penentu di objek ini: indeks InaRISK live di koordinat titik (garis/area: titik yang diklik, bagian di dalam zona).
+  const p = row.geometry?.type === 'Point' ? { lng: row.lng, lat: row.lat } : at;
+  const idx = useQuery({ queryKey: ['inarisk', service, p.lng, p.lat], queryFn: () => identify(service, p.lng, p.lat), staleTime: Infinity, retry: 2 });
+  // Urutan: kesimpulan (status), angka penentu, lokasi, lalu asal data — dibaca dari atas tanpa perlu panel kanan.
+  const rows: Row[] = [
+    ['_status', t('map.exp.status'), t('map.exp.statusVal', { jenis })],
+    ['_indeks', t('map.exp.idxHere'), idx.isPending ? t('common.loading') : idx.data == null ? t('map.hazardNone')
+      : `${idx.data.toLocaleString(getLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${t(`map.hz.${KELAS_KEY[kelasOf(idx.data)]}`)})`],
+    // Jalan/permukiman selalu punya nilai km/ha (bagian di dalam zona); titik tanpa satuan.
+    ...(unit ? [['_nilai', t('map.exp.inZoneOf', { unit }), `${fmt(row.nilai!)} ${unit}`] as Row] : []),
+    ['_lokasi', t('map.exp.location'), [row.kalurahan, row.kecamatan && `${t('map.exp.kec')} ${row.kecamatan}`].filter(Boolean).join(', ') || null],
+    ['_objek', t('map.exp.object'), data.nilai ? `${layerName} · ${data.nilai}` : layerName],
+    ['_zona', t('map.exp.zoneSrc'), data.tanggal ? t('map.exp.zoneSrcVal', { tanggal: fmtDate(data.tanggal) }) : 'InaRISK BNPB'],
+  ];
+  return (
+    <PopupCard kicker={t('map.exp.title')} title={row.nama ?? `#${row.id}`} onClose={onClose}>
+      <AttrRows rows={rows} />
+      {onOpen && (
+        <div className="border-t border-separator px-3.5 py-2">
+          <Button size="sm" variant="tertiary" className="h-7 px-2 text-xs" onPress={onOpen}>{t('map.exp.openFeature')}</Button>
+        </div>
+      )}
+    </PopupCard>
+  );
+}
 
 /**
  * Tabel atribut popup: kolom label selebar tetap (8,5rem) dan nilai rata kiri, jadi semua nilai mulai di garis yang sama
