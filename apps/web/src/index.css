@@ -1,8 +1,7 @@
 @import "tailwindcss";
-@import "@heroui/styles";
+@import "./HeroUI.css";
 /* Rubik di-host sendiri (subset latin, berat yang dipakai): tanpa koneksi ke Google Fonts, file ikut di-hash & di-cache
    selamanya. 600 (font-semibold) memakai 700 seperti sebelumnya. */
-@import "@fontsource/rubik/latin-300.css";
 @import "@fontsource/rubik/latin-400.css";
 @import "@fontsource/rubik/latin-500.css";
 @import "@fontsource/rubik/latin-700.css";
@@ -44,6 +43,8 @@
   --accent-text: #2f5040;
   --accent-foreground: #ffffff;
   --field-background: #ffffff;
+  /* Bayangan tombol = bayangan pemicu dropdown (`--field-shadow` HeroUI), jadi tombol dan dropdown tampak satu keluarga. */
+  --button-shadow: 0 2px 4px 0 #0000000a, 0 1px 2px 0 #0000000f, 0 0 1px 0 #0000000f;
   --field-foreground: #1d2420;
   --field-border: #8f948f;
   --border-width-field: 1px;
@@ -59,7 +60,7 @@
   --chart-4: #b9d6d8;
   --chart-5: #b7bbdc;
   --nav-link: #2b322e;
-  --nav-section: #1d2420;
+  --nav-section: #6b726c; /* judul kelompok menu diredam (4.9:1 di putih) agar item menu tetap fokus utama */
   --nav-gradient: linear-gradient(to right, #1f2421, #2b322e);
   --row-hover: #f3f2ee;
   /* Warna ikon KPI (berbeda per kartu), kontras >= 3.5:1 pada lingkaran 14% (WCAG 1.4.11 grafis: 3:1). */
@@ -83,6 +84,8 @@
   --accent-text: #a9d1b5;
   --accent-foreground: #10160f;
   --field-background: #1c211e;
+  /* `--field-shadow` HeroUI transparan di mode gelap; bayangan + garis tipis agar tombol tetap terangkat dari kartu. */
+  --button-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.06);
   --field-foreground: #eef0ec;
   --field-border: rgb(255 255 255 / 0.28);
   --border: rgb(255 255 255 / 0.07);
@@ -97,7 +100,7 @@
   --chart-4: #b9d6d8;
   --chart-5: #b7bbdc;
   --nav-link: #b4bbb5;
-  --nav-section: #eef0ec;
+  --nav-section: #8e968f;
   --nav-gradient: linear-gradient(to right, #3f6650, #4c6b57);
   --row-hover: rgb(255 255 255 / 0.04);
   color-scheme: dark;
@@ -110,6 +113,7 @@
   --font-heading: var(--font-sans);
   --color-heading: var(--heading);
   --color-subtle: var(--subtle);
+  --color-accent-text: var(--accent-text);
   --color-nav-link: var(--nav-link);
   --color-nav-section: var(--nav-section);
   --color-row-hover: var(--row-hover);
@@ -234,6 +238,18 @@
   box-shadow: 0 3px 9px 0 rgb(169 184 200 / 0.15);
 }
 
+/* Konten lazy (chunk halaman, tab, data) memudar masuk menggantikan kerangka memuatnya. Opacity saja, karena pembungkus
+   halaman sudah bergeser naik saat pindah rute. fill-mode backwards: setelah selesai tidak ada sisa animasi yang menempel. */
+@utility lazy-in {
+  animation: lazy-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes lazy-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Placeholder memuat: kilau bergerak dari kiri ke kanan. */
 @utility skeleton {
   background: linear-gradient(90deg, var(--default) 0%, color-mix(in srgb, var(--default) 40%, var(--surface)) 50%, var(--default) 100%);
@@ -313,7 +329,7 @@
   /* Satu gaya judul untuk semua kartu (KPI, panel, peta): 16px, medium. */
   .card__title {
     font-size: 1rem;
-    line-height: 1.375;
+    line-height: 1.5; /* 24px: kelipatan kisi 4px */
     font-weight: 500;
     color: var(--heading);
   }
@@ -322,13 +338,25 @@
   .section-title {
     @apply text-sm font-medium text-heading;
   }
+  /* Sakelar kelas legenda (menu Peta & Pengembangan Wilayah): titik terisi = tampil, cincin kosong = disembunyikan. */
+  .class-dot {
+    @apply size-3.5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-muted/60 transition-colors checked:border-accent checked:bg-accent checked:shadow-[inset_0_0_0_2px_var(--surface)] focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none;
+  }
   .card__description {
     color: var(--muted);
-    font-weight: 300;
+    font-weight: 400;
   }
   /* Tombol 40px dengan padding 16px: cukup besar untuk jari (grid 4pt). */
   .button {
     @apply h-10 rounded-control px-4 text-sm font-normal;
+    box-shadow: var(--button-shadow);
+    transition: background-color 0.15s, box-shadow 0.15s, transform 0.1s;
+  }
+  /* Ditekan atau nonaktif: bayangan hilang, tombol terasa "masuk". */
+  .button:disabled,
+  .button[data-disabled=true],
+  .button[data-pressed=true] {
+    box-shadow: none;
   }
   .button--icon-only {
     @apply size-10 px-0;
@@ -357,13 +385,68 @@
   .button--secondary:hover:not(:disabled) {
     background-color: var(--row-hover);
   }
-  /* Tersier (Batal, Kembalikan, ...) tanpa latar abu: hanya teks, rona tipis saat diarahkan. Form tetap putih bersih. */
-  .button--tertiary {
-    background-color: transparent;
+  /* Tersier & ghost berlatar dan bertepi seperti pemicu dropdown: bayangan tanpa bidang di bawahnya tampak mengambang. */
+  .button--tertiary,
+  .button--ghost {
+    background-color: var(--field-background);
+    border: 1px solid var(--border);
     color: var(--heading);
   }
-  .button--tertiary:hover:not(:disabled) {
+  .button--tertiary:hover:not(:disabled),
+  .button--ghost:hover:not(:disabled) {
     background-color: var(--row-hover);
+  }
+  /* Tombol ikon di tabel Pengembangan Wilayah (mis. "Tampilkan di peta") dan tombol lihat password di dalam isian:
+     polos tanpa latar/tepi, ikon redam lalu aksen saat diarahkan. */
+  .input-group .button--ghost,
+  .input-group .button--ghost:hover:not(:disabled) {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--muted);
+  }
+  .input-group .button--ghost:hover:not(:disabled) {
+    color: var(--heading);
+  }
+  /* Tombol aksi di semua tabel (Edit, Hapus, Putuskan, Pulihkan, tampilkan di peta): polos tanpa latar, tepi, dan warna.
+     Abu-abu saat diam, gelap saat diarahkan; warna hanya untuk data (chip keputusan yang sudah diisi). */
+  .data-table .button--ghost {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--muted);
+  }
+  .data-table .button--ghost:hover:not(:disabled) {
+    background-color: var(--row-hover);
+    color: var(--heading);
+  }
+  /* Pengecualian: Edit dan Hapus berwarna agar aksinya terbaca sekilas. */
+  .data-table .button--ghost.tone-accent { color: var(--accent); }
+  .data-table .button--ghost.tone-danger { color: var(--danger); }
+  .data-table .button--ghost.tone-accent:hover:not(:disabled) { color: var(--accent); background-color: color-mix(in oklab, var(--accent) 10%, transparent); }
+  .data-table .button--ghost.tone-danger:hover:not(:disabled) { color: var(--danger); background-color: color-mix(in oklab, var(--danger) 10%, transparent); }
+  /* Header atas: tombol polos (tanpa latar, tepi, bayangan). Arahkan kursor tetap memberi latar tipis sebagai umpan balik;
+     bahasa terpilih ditandai warna aksen + tebal, bukan blok latar. */
+  .app-header .button--ghost,
+  .app-header .toggle-button,
+  .app-header .toggle-button-group,
+  .app-header .select__trigger {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .app-header .button--ghost:hover:not(:disabled),
+  .app-header .toggle-button:hover:not([data-selected]),
+  .app-header .select__trigger:hover {
+    background-color: var(--row-hover);
+  }
+  .app-header .toggle-button {
+    color: var(--muted);
+  }
+  .app-header .toggle-button[data-selected] {
+    background-color: transparent;
+    color: var(--accent-text);
+    font-weight: 600;
   }
   .input,
   .select__trigger,
@@ -609,7 +692,7 @@
 /*
   Toast pojok kanan bawah (simpan, hapus, galat login): ringkas dan sejajar. Ikon 24px di baris judul (bukan 40px di
   tengah), judul 14px tebal, keterangan 13px redup di bawahnya. Tanpa garis waktu (timerProgressBar mati di
-  notify.ts): garisnya memotong lengkung sudut bawah sehingga toast tampak siku.
+  Notifikasi.ts): garisnya memotong lengkung sudut bawah sehingga toast tampak siku.
 */
 .swal2-popup.swal2-toast {
   width: 22rem;

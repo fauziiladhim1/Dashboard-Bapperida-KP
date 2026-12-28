@@ -2,26 +2,23 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { API, loginAs, sql } from './helpers.js';
 
 type Agent = Awaited<ReturnType<typeof loginAs>>['agent'];
-let admin: Agent;
 let editor: Agent;
 let original: Record<string, object>;
 
 beforeAll(async () => {
-  admin = (await loginAs('superadmin')).agent;
   editor = (await loginAs('editor')).agent;
   original = (await editor.get(`${API}/settings`).expect(200)).body;
 });
 // Pengaturan dipakai bersama tes lain: kembalikan nilai awal.
 afterAll(async () => {
-  for (const [k, v] of Object.entries(original)) await admin.put(`${API}/settings/${k}`).send(v).expect(200);
+  for (const [k, v] of Object.entries(original)) await sql`UPDATE pengaturan SET value = ${sql.json(v as never)} WHERE key = ${k}`;
 });
 
 describe('pengaturan (DB)', () => {
-  it('terbaca semua kunci; hanya superadmin boleh mengubah; regex tidak sah ditolak', async () => {
-    expect(Object.keys(original).sort()).toEqual(['keputusan', 'keterpaparan', 'urgensi']);
-    await editor.put(`${API}/settings/urgensi`).send(original.urgensi).expect(403);
-    await admin.put(`${API}/settings/urgensi`).send({ ...(original.urgensi as object), abaikan: '(' }).expect(400);
-    await admin.put(`${API}/settings/tidak-ada`).send({}).expect(404);
+  it('terbaca semua kunci; tidak ada endpoint ubah', async () => {
+    expect(Object.keys(original).sort()).toEqual(['keputusan', 'keterpaparan', 'prioritas', 'urgensi']);
+    const admin = (await loginAs('superadmin')).agent;
+    await admin.put(`${API}/settings/urgensi`).send(original.urgensi).expect(404);
   });
 
   it('aturan urgensi dari DB menentukan peringatan: aturan diubah, peringatan ikut berubah tanpa ubah kode', async () => {
@@ -29,22 +26,15 @@ describe('pengaturan (DB)', () => {
     const ids = async () => ((await editor.get(`${API}/alerts`).expect(200)).body.items as { id: string }[]).map((i) => i.id);
     expect(await ids()).not.toContain(f.id);
     const u = original.urgensi as { abaikan: string; aturan: { field: string; tinggi: string }[] };
-    await admin.put(`${API}/settings/urgensi`).send({ ...u, aturan: u.aturan.map((a) => (a.field === 'kondisi' ? { ...a, tinggi: `${a.tinggi}|^baik$` } : a)) }).expect(200);
+    const baru = { ...u, aturan: u.aturan.map((a) => (a.field === 'kondisi' ? { ...a, tinggi: `${a.tinggi}|^baik$` } : a)) };
+    await sql`UPDATE pengaturan SET value = ${sql.json(baru as never)} WHERE key = 'urgensi'`;
     expect(await ids()).toContain(f.id);
   });
 
-  it('pola sah di JS tetapi tidak di PostgreSQL ditolak; sedang null diterima', async () => {
-    const u = (await admin.get(`${API}/settings`).expect(200)).body.urgensi as { abaikan: string; aturan: { sedang: string | null }[] };
-    await admin.put(`${API}/settings/urgensi`).send({ ...u, abaikan: '(?<x>a)' }).expect(400);
-    await admin.put(`${API}/settings/urgensi`).send({ ...u, aturan: u.aturan.map((a) => ({ ...a, sedang: null })) }).expect(200);
-    await admin.put(`${API}/settings/urgensi`).send(u).expect(200);
-  });
-
-  it('baris pengaturan hilang: dibaca -> 500, diubah -> 404', async () => {
+  it('baris pengaturan hilang: dibaca -> 500', async () => {
     const [row] = await sql<{ value: object }[]>`DELETE FROM pengaturan WHERE key = 'keterpaparan' RETURNING value`;
     try {
       await editor.get(`${API}/stats/exposure`).expect(500);
-      await admin.put(`${API}/settings/keterpaparan`).send(row!.value).expect(404);
     } finally {
       await sql`INSERT INTO pengaturan (key, value) VALUES ('keterpaparan', ${sql.json(row!.value as never)})`;
     }

@@ -8,6 +8,14 @@ export const FIELD_TYPES = [
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
+/**
+ * Tahun data terbesar yang diterima: tahun berjalan + 1. Tahun data terakhir menjadi tahun default dasbor, jadi salah ketik
+ * (2093) memindahkan seluruh dasbor ke tahun itu. Dipakai atribut `tahun`/`tahun_*`, tahun data fitur, tahun layer, unggah.
+ */
+export const tahunMaks = () => new Date().getFullYear() + 1;
+/** Galat tahun di luar 1900 s.d. tahunMaks(), atau null bila sah. */
+export const tahunError = (label: string, y: number) => (y >= 1900 && y <= tahunMaks() ? null : `${label} harus tahun 1900–${tahunMaks()}`);
+
 /** Bilangan: disimpan sebagai angka JSON, bisa jadi ukuran KPI. */
 export const NUMERIC: readonly string[] = ['integer', 'bigint', 'number'];
 
@@ -38,6 +46,11 @@ const jsPattern = (t: FieldType) => new RegExp(TEXT_PATTERN[t]!.replaceAll('[:sp
 /** Galat untuk satu nilai terisi, atau null bila sah. */
 export const valueError = (f: { key: string; type: string; options?: string[] }, v: unknown): string | null => {
   const t = f.type as FieldType;
+  // Atribut tahun (tahun, tahun_pasang, ...) berisi bilangan bulat: dibatasi seperti tahun data (teks bukan angka -> cek tipe).
+  if (/^tahun(_|$)/.test(f.key) && /^\d+$/.test(String(v).trim())) {
+    const err = tahunError(f.key, Number(v));
+    if (err) return err;
+  }
   const ok =
     // ponytail: JSONB tak membedakan 32/64 bit; bigint = bilangan bulat dengan label QGIS Integer64.
     t === 'integer' || t === 'bigint' ? typeof v === 'number' && Number.isSafeInteger(v)

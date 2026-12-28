@@ -32,11 +32,15 @@ export type Grid = { vals: number[][]; w: number; h: number; ulx: number; uly: n
 /** Kelas indeks InaRISK (0–1): rendah < 1/3, sedang < 2/3, tinggi; sama dengan HAZARD_CLASSES web. */
 export const kelasOf = (v: number) => (v < 1 / 3 ? 'Rendah' : v < 2 / 3 ? 'Sedang' : 'Tinggi');
 
-/** Raster datar -> baris. NaN/negatif (nodata, mis. -9999) jadi -1; indeks > 1 dijepit ke 1. */
+/**
+ * Raster datar -> baris. NaN/0/negatif jadi -1 (tanpa data); indeks > 1 dijepit ke 1.
+ * 0 ikut nodata: exportImage InaRISK mengirim NoData sebagai 0 tanpa tag nodata, sehingga dulu seluruh daratan
+ * (mis. Kalibawang, ±30 km dari pantai) tercatat "Tsunami Rendah" dan "Gelombang Ekstrem & Abrasi Rendah".
+ */
 export const toRows = (arr: ArrayLike<number>, w: number, h: number): number[][] =>
   Array.from({ length: h }, (_, r) => Array.from({ length: w }, (_, c) => {
     const v = arr[r * w + c]!;
-    return Number.isNaN(v) || v < 0 ? -1 : Math.min(v, 1);
+    return Number.isNaN(v) || v <= 0 ? -1 : Math.min(v, 1);
   }));
 
 /**

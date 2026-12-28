@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { Sql } from '../db/client.js';
 import { HttpError, notFound } from '../lib/http.js';
-import { idParam } from '../lib/schemas.js';
+import { idParam, tahunSchema } from '../lib/schemas.js';
 import { EDITORS, requireRole } from '../middleware/auth.js';
 import { removeFiles, takeMedia } from '../lib/media.js';
 import { FIELD_TYPES, NUMERIC, TEXT_PATTERN, valueError, type FieldType } from '../lib/field-types.js';
@@ -38,7 +38,7 @@ const layerBase = z.object({
   slug: z.string().regex(/^[a-z0-9-]{2,60}$/, 'Slug hanya huruf kecil, angka, tanda -'),
   name: z.string().trim().min(2).max(120),
   category: z.string().trim().min(2).max(60),
-  year: z.number().int().min(1900).max(2100).nullable().optional(),
+  year: tahunSchema.nullable().optional(),
   geomType: z.enum(['Point', 'LineString', 'Polygon']),
   style: z.object({
     color, classField: z.string().max(64).optional(), classes: z.record(z.string(), color).optional(),
@@ -171,10 +171,6 @@ export const layersRouter = (sql: Sql, uploadDir: string): Router => {
           AND (l.filter IS NULL OR f.properties->>(l.filter->>'field') IN (SELECT jsonb_array_elements_text(l.filter->'values')))
       ) AS feature_count
       FROM layers l ORDER BY l.sort_order, l.id`);
-  });
-
-  router.get('/:slug', async (req, res) => {
-    res.json(await getLayer(sql, req.params.slug));
   });
 
   router.post('/', requireRole(...EDITORS), async (req, res) => {

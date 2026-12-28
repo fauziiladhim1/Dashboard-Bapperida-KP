@@ -457,7 +457,10 @@ const importKumuh = async (tx: Sql) => {
   const layer = await freshLayer(tx, 'kawasan-kumuh');
   // Titik di koordinat RT (kolom lat/lon); luas kawasan tetap di atribut luas_ha.
   const points = await csvFeatures(tx, await readFile(new URL('./data/kumuh-2025.csv', import.meta.url)));
-  await insert(tx, layer, 'kumuh-2025.csv', points);
+  // Dengan `layer`: kolom CSV (selalu teks) dikoersi ke tipe field, jadi luas/penduduk/nilai tersimpan sebagai angka.
+  const { valid, errors } = normalizeFeatures(points, layer.geomType, layer);
+  if (errors.length) throw new Error(`kumuh-2025.csv: ${errors[0]}`);
+  await insertFeatures(tx, layer, valid, null);
 };
 
 /**

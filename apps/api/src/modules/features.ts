@@ -5,7 +5,7 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import type { Sql } from '../db/client.js';
 import { HttpError, notFound } from '../lib/http.js';
-import { baseGeomType, geometrySchema, idParam, pageQuery, propertiesSchema, type Geometry } from '../lib/schemas.js';
+import { baseGeomType, geometrySchema, idParam, pageQuery, propertiesSchema, tahunSchema, type Geometry } from '../lib/schemas.js';
 import { EDITORS, requireRole } from '../middleware/auth.js';
 import { removeFiles, takeMedia } from '../lib/media.js';
 import { audit } from './audit.js';
@@ -99,7 +99,7 @@ const searchQuery = z.object({ q: z.string().trim().min(2).max(100), layer: z.st
 const escLike = (q: string) => q.replace(/[\\%_]/g, '\\$&');
 const likeAny = (q: string) => `%${escLike(q)}%`;
 /** Tahun keadaan data (bukan tanggal input); kosong saat dibuat = tahun berjalan (default kolom). */
-const tahunData = z.number().int().min(1900).max(2100);
+const tahunData = tahunSchema;
 const createSchema = z.object({ properties: propertiesSchema.default({}), geometry: geometrySchema, tahunData: tahunData.optional() });
 // `updatedAt` = versi yang dibuka klien (opsional): bila fitur sudah diubah orang lain sejak itu, simpan ditolak 409.
 const updateSchema = z.object({ properties: propertiesSchema, geometry: geometrySchema, tahunData, updatedAt: z.iso.datetime({ offset: true }) }).partial();
@@ -272,7 +272,7 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
           coalesce(l.style->'classes'->>(f.properties->>(l.style->>'classField')), l.style->>'color') AS color,
           -- Nama objek/kelas lebih dulu; kalurahan terakhir karena sudah tampil sebagai atribut cocok/kecamatan.
           -- Field kelas layer (mis. geosite) sesuai labelKey di web: tanpa ini geosite berlabel nama kalurahannya.
-          coalesce(f.properties->>'nama', f.properties->>'nama_ruas', f.properties->>'name',
+          coalesce(f.properties->>'nama', f.properties->>'nama_ruas', f.properties->>'name', f.properties->>'judul',
                    nullif(f.properties->>(l.style->>'classField'), ''), f.properties->>'pola_ruang',
                    f.properties->>'kelas', f.properties->>'jenis', f.properties->>'kalurahan', '#' || f.id) AS label,
           f.properties->>'kecamatan' AS kecamatan, m.key AS match_key, m.value AS match_value,
@@ -307,7 +307,7 @@ export const featuresRouter = (sql: Sql, uploadDir: string): Router => {
       keputusan: string | null; catatan: string | null; updatedAt: Date; total: string }[]>`
       ${urgencyCte(sql, rules)}
       SELECT id, slug, layer, updated_at,
-        coalesce(p->>'nama', p->>'nama_ruas', p->>'name', p->>'kelas', p->>'jenis', p->>'kalurahan', '#' || id) AS label,
+        coalesce(p->>'nama', p->>'nama_ruas', p->>'name', p->>'judul', p->>'kelas', p->>'jenis', p->>'kalurahan', '#' || id) AS label,
         -- Status yang memicu peringatan (mis. kondisi "Rusak Berat", jenis lampu "Hilang").
         status AS kondisi, urgensi, p->>'keputusan' AS keputusan, nullif(p->>'catatan_keputusan', '') AS catatan,
         count(*) OVER () AS total

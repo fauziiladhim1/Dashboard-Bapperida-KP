@@ -4,6 +4,7 @@ Dashboard regional dan WebGIS pengembangan wilayah untuk internal Bapperida Kabu
 
 - Kebutuhan produk: [docs/PRD.md](docs/PRD.md)
 - Blueprint desain & backlog dashboard: [docs/BLUEPRINT.md](docs/BLUEPRINT.md)
+- Definisi indikator & metode prioritas: [docs/KAMUS-INDIKATOR.md](docs/KAMUS-INDIKATOR.md)
 - Standar data SHP: [docs/DATA-GUIDE.md](docs/DATA-GUIDE.md)
 - Deploy ke server Kominfo: [docs/DEPLOY.md](docs/DEPLOY.md)
 
@@ -23,23 +24,23 @@ apps/
   api/
     src/
       config/env.ts          validasi variabel lingkungan
-      db/                    koneksi, migrasi SQL, seed layer, CLI
-      middleware/            auth (cookie JWT + cek DB), RBAC, error handler
-      modules/               auth, users, layers, features, tiles, upload, stats, audit
+      db/                    koneksi, migrasi SQL, seed layer, CLI, impor data, InaRISK
+      middleware/            auth (cookie JWT + cek DB, RBAC), error handler
+      modules/               auth, users, layers, features, tiles, upload, stats, kpi, tabular, inarisk, settings, audit
       app.ts  server.ts
     test/                    integration test ke DB *_test
   web/
     src/
-      app/                   App (provider + route), ErrorBoundary
-      components/ui/         mapcn (jangan diedit manual)
-      components/layout/     AppShell, Logo, PrefControls
-      components/common/     Panel, PillButton, Tip, Loading, KecamatanSelect, motion
-      components/map/        VectorLayers (vector tile PostGIS di atas mapcn)
-      features/              auth, overview, peta, data, users, audit, errors (404/403/500)
-      lib/                   api client, i18n (id/en), prefs (bahasa & tema), notify (Toast + AlertDialog HeroUI), format
+      app/                   Aplikasi (provider + route), BatasGalat
+      components/ui/         PetaDasar (mapcn, jangan diedit manual)
+      components/layout/     KerangkaAplikasi, BilahSamping, KontrolPreferensi, Logo
+      components/common/     Panel, Kpi, Memuat, PilihKecamatan, Animasi, isian form
+      components/map/        LayerVektor (vector tile PostGIS di atas mapcn), RasterBahaya, LapisanKeterpaparan
+      features/              auth, overview, peta, prioritas, data, users, audit, account, errors (404/403/500)
+      lib/                   Api, Terjemahan (id/en), Preferensi (bahasa & tema), Notifikasi, Format, Pengaturan
     test/                    tes komponen (MapLibre & fetch di-mock)
 docker/                      Dockerfile api/web + nginx.conf
-docs/                        PRD, panduan data, panduan deploy
+docs/                        PRD, kamus indikator, panduan data, panduan deploy
 ```
 
 ## Menjalankan di lokal

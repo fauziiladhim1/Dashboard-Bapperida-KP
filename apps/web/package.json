@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "vitest run --coverage",
-    "lighthouse": "node scripts/lighthouse.mjs"
+    "lighthouse": "node scripts/lighthouse.mjs",
+    "cek:css": "node scripts/cek-css-heroui.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

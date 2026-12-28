@@ -31,5 +31,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # CSS HeroUI dipangkas per komponen (apps/web/src/HeroUI.css): gagal bila komponen baru dipakai tanpa import CSS-nya.
+      - run: npm run cek:css -w apps/web
       # Pastikan image produksi tetap bisa dibangun; tidak di-push, deploy tetap manual (docs/DEPLOY.md).
       - run: docker build -f docker/api.Dockerfile . && docker build -f docker/web.Dockerfile .

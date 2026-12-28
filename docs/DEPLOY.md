@@ -116,3 +116,16 @@ docker compose --profile prod run --rm api node dist/db/inarisk.js
 - Worker MapLibre di-host sendiri (`/vendor`), tidak bergantung CDN; logo WebP 3 KB di-cache 30 hari
 - Animasi minimal dan menghormati `prefers-reduced-motion`
 - Kompresi gzip di nginx dan `compression` di API
+
+## 9. Deploy uji gratis (Render + Neon)
+
+Untuk demo, bukan produksi: API tidur setelah 15 menit tanpa pengunjung (buka pertama ±1 menit), dan foto unggahan hilang saat API restart (disk gratis tidak permanen). Konfigurasi ada di `render.yaml`.
+
+1. **Neon** (neon.com): buat project PostgreSQL 17, region Singapore. Salin connection string *direct* (bukan yang berakhiran `-pooler`).
+2. **Isi database** dari DB lokal (docker compose `db` harus jalan; database Neon harus masih kosong):
+   ```bash
+   NEON_DATABASE_URL="<connection string Neon>" npm run deploy:db
+   ```
+3. **Render** (render.com): push repo ke GitHub, lalu New > Blueprint > pilih repo. Isi `DATABASE_URL` dengan connection string Neon, lalu Apply.
+4. Bila nama `sipwil-api` sudah dipakai orang lain, URL API Render akan berbeda (mis. `sipwil-api-x1y2.onrender.com`): ganti dua `destination` di `render.yaml`, push ulang.
+5. Login, lalu buka Log Audit: IP login harus IP publik kamu, bukan IP Render. Bila IP Render, naikkan `TRUST_PROXY` di dashboard Render satu per satu.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { tahunError } from './field-types.js';
 
 // Koordinat wajib WGS84 (EPSG:4326). Nilai di luar rentang biasanya berarti data UTM tanpa file .prj.
 const position = z
@@ -18,6 +19,11 @@ export const geometrySchema = z.discriminatedUnion('type', [
 ]);
 export type Geometry = z.infer<typeof geometrySchema>;
 
+/** Tahun data (1900 s.d. tahun berjalan + 1, lihat tahunMaks). */
+export const tahunSchema = z.number().int().superRefine((y, ctx) => {
+  const e = tahunError('tahun', y);
+  if (e) ctx.addIssue({ code: 'custom', message: e });
+});
 export const propertiesSchema = z.record(z.string().max(64), z.union([z.string().max(2000), z.number(), z.boolean(), z.null()]));
 
 export const idParam = z.object({ id: z.coerce.number().int().positive() });

@@ -269,6 +269,10 @@ describe('media', () => {
     expect(exists([...a.files, ...b.files])).toEqual([false, false, false, false]);
     expect((await trash()).data.some((r) => r.id === a.id || r.id === b.id)).toBe(false);
     expect((await sql`SELECT count(*)::int AS n FROM features_all WHERE id IN (${a.id}, ${b.id})`)[0]!.n).toBe(0);
+    // Log: entri fitur yang sudah dihapus permanen ditandai `gone` (tak bisa dikembalikan); fitur yang masih ada tidak.
+    const logs = (await admin.get(`${API}/audit?limit=50`).expect(200)).body.data as { entity: string; entityId: string; gone: boolean }[];
+    expect(logs.find((l) => l.entity === 'feature' && l.entityId === a.id)?.gone).toBe(true);
+    expect(logs.find((l) => l.entity === 'feature' && l.entityId === one.id)?.gone).toBe(false);
     // Tes seed mengandaikan belum ada superadmin di DB tes: akun sementara ini dibuang lagi (FK ke users = SET NULL).
     await sql`DELETE FROM users WHERE id = ${adminId}`;
   });

@@ -2,7 +2,7 @@ import { ArrowUpRight } from '@gravity-ui/icons';
 import { Card } from '@heroui/react';
 import type { ComponentType, ReactNode, SVGProps } from 'react';
 import { Link } from 'react-router';
-import { CardFoot, CardNote, IconChip, useCardStyle } from '@/components/common/card-style';
+import { CardFoot, CardNote, IconChip, useCardStyle } from '@/components/common/GayaKartu';
 
 type PanelProps = {
   title: string; subtitle?: ReactNode; action?: ReactNode; className?: string; children: ReactNode; icon?: ComponentType<SVGProps<SVGSVGElement>>;
@@ -10,10 +10,12 @@ type PanelProps = {
   to?: string;
   /** Keterangan bawah bawaan (petunjuk/sumber) di dasar kartu; bisa diganti/disembunyikan dari "Edit ringkasan". */
   foot?: ReactNode;
+  /** Subjudul = temuan yang harus terbaca (14px gelap), bukan keterangan kecil abu-abu. Dipakai menu Pengembangan Wilayah. */
+  lead?: boolean;
 };
 
 /** Kartu dasbor: chip ikon opsional + judul 18px di kiri, aksi opsional di kanan. Semua kartu Ringkasan memakai header ini. */
-export function Panel({ title: label, subtitle, action, className = '', children, icon: Icon, to, foot }: PanelProps) {
+export function Panel({ title: label, subtitle, action, className = '', children, icon: Icon, to, foot, lead }: PanelProps) {
   // Judul/ikon/catatan pengganti dari "Edit ringkasan" (hanya di dalam grid Ringkasan).
   const title = useCardStyle().title || label;
   return (
@@ -37,7 +39,7 @@ export function Panel({ title: label, subtitle, action, className = '', children
           {action && <div className="shrink-0 max-md:w-full">{action}</div>}
         </div>
         {/* Subjudul = ukuran teks keterangan kartu KPI bento (text-xs, muted). Kartu Ringkasan (berikon) tanpa subjudul. */}
-        {subtitle && <Card.Description className="text-xs text-muted">{subtitle}</Card.Description>}
+        {subtitle && <Card.Description className={lead ? 'text-sm leading-6 font-medium text-heading' : 'text-xs text-muted'}>{subtitle}</Card.Description>}
         <CardNote />
       </Card.Header>
       {children}

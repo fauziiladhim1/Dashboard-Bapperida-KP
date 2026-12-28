@@ -68,6 +68,16 @@ describe('features CRUD', () => {
     expect((await post({ properties: { nama: 'P1', jenis_lampu: 'LED' }, geometry: road }).expect(400)).body.error).toMatch(/tidak sesuai layer/);
     expect((await post({ properties: { nama: 'P1', jenis_lampu: 'LED' }, geometry: { type: 'Point', coordinates: [430000, 9130000] } }).expect(400)).body.issues[0].message)
       .toMatch(/WGS84/);
+    // Tahun > tahun berjalan + 1 (salah ketik) ditolak: atribut tahun_*, tahun data fitur, dan tahun layer.
+    const maks = new Date().getFullYear() + 1;
+    const lampu = { nama: 'P1', jenis_lampu: 'LED' };
+    expect((await post({ properties: { ...lampu, tahun_pasang: maks + 1 }, geometry: point }).expect(400)).body.error).toMatch(`tahun_pasang harus tahun 1900–${maks}`);
+    expect((await post({ properties: lampu, geometry: point, tahunData: 2093 }).expect(400)).body.issues[0].message).toMatch(/tahun 1900/);
+    const pju = ((await viewer.get(`${API}/layers`).expect(200)).body as { id: number; slug: string }[]).find((l) => l.slug === 'pju')!;
+    expect((await editor.patch(`${API}/layers/${pju.id}`).send({ year: maks + 1 }).expect(400)).body.issues[0].message).toMatch(/tahun 1900/);
+    // Batas atas sendiri sah; dihapus lagi agar tidak ikut deret waktu di tes lain (DB tes dipakai bersama).
+    const ok = await post({ properties: { ...lampu, tahun_pasang: maks }, geometry: point, tahunData: maks }).expect(201);
+    await editor.delete(`${API}/features/${ok.body.id}`).expect(204);
     await post({ properties: { nama: 'P1', jenis_lampu: 'LED', lokasi: null }, geometry: point }).expect(201);
     await editor.post(`${API}/layers/kawasan-pertanian/features`).send({ properties: {}, geometry: WATES }).expect(409);
     await editor.post(`${API}/layers/tidak-ada/features`).send({ properties: {}, geometry: point }).expect(404);
@@ -232,15 +242,6 @@ describe('tiles & stats', () => {
     const admin = await viewer.get(`${API}/stats/layers/batas-administrasi`).expect(200);
     expect(admin.body).toEqual([expect.objectContaining({ key: null, count: 1 })]);
 
-    const byKec = await viewer.get(`${API}/stats/layers/kawasan-pertanian/kecamatan`).expect(200);
-    expect(byKec.body).toEqual([expect.objectContaining({ kecamatan: 'Wates', key: 'Sawah Irigasi', count: 1 })]);
-    const noClass = await viewer.get(`${API}/stats/layers/batas-administrasi/kecamatan`).expect(200);
-    expect(noClass.body[0]).toMatchObject({ kecamatan: 'Wates', key: null });
-    // where + eq per kecamatan: jalur potong (kawasan-pertanian) dan jalur properti kecamatan (batas-administrasi).
-    expect((await viewer.get(`${API}/stats/layers/kawasan-pertanian/kecamatan?where=kelas&eq=Tidak Ada`).expect(200)).body).toEqual([]);
-    expect((await viewer.get(`${API}/stats/layers/kawasan-pertanian/kecamatan?where=kelas&eq=Sawah Irigasi`).expect(200)).body).toHaveLength(1);
-    expect((await viewer.get(`${API}/stats/layers/batas-administrasi/kecamatan?where=kecamatan&eq=Sentolo`).expect(200)).body).toEqual([]);
-
     const fit = await viewer.get(`${API}/stats/layers/penggunaan-lahan?by=kesesuaian`).expect(200);
     expect(fit.body.map((r: { key: string }) => r.key).sort()).toEqual(['Sesuai', 'Tidak Sesuai']);
 
@@ -278,15 +279,6 @@ describe('tiles & stats', () => {
     expect(layers.find((l) => l.slug === 'penduduk-miskin')).toMatchObject({ year: null, category: 'Sosial', style: { steps: expect.anything() } });
     expect(layers.some((l) => l.slug.startsWith('penduduk-miskin-'))).toBe(false);
 
-    // Deret waktu per kecamatan: kemiskinan dan ruas jalan digabung per (tahun, kecamatan).
-    const byKec = (await viewer.get(`${API}/stats/timeseries/kecamatan`).expect(200)).body;
-    expect(byKec).toEqual([
-      { tahun: 2024, kecamatan: 'Wates', miskin: 30, jalanKm: 0, jalanRusakKm: 0 },
-      { tahun: 2025, kecamatan: 'Kalibawang', miskin: 0, jalanKm: 3, jalanRusakKm: 3 },
-      { tahun: 2026, kecamatan: 'Pengasih', miskin: 77, jalanKm: 0, jalanRusakKm: 0 },
-      { tahun: 2026, kecamatan: 'Wates', miskin: 129, jalanKm: 0, jalanRusakKm: 0 },
-    ]);
-
     const ts = await viewer.get(`${API}/stats/timeseries`).expect(200);
     expect(ts.body).toEqual([
       expect.objectContaining({ tahun: 2024, miskin: 30, jalanKm: 0 }),
@@ -302,6 +294,12 @@ describe('tiles & stats', () => {
     // Filter kecamatan: rincian turun ke kalurahan.
     expect((await viewer.get(`${API}/stats/timeseries?kecamatan=Pengasih`).expect(200)).body).toEqual([expect.objectContaining({ tahun: 2026, miskin: 77, miskinWilayah: { Bendungan: 77 } })]);
     expect((await viewer.get(`${API}/stats/timeseries?kecamatan=Sentolo`).expect(200)).body).toEqual([]);
+    // Hasil di-cache per versi layer: perubahan data (via SQL, trigger menaikkan updated_at layer) langsung terlihat.
+    const setMiskin = (n: number) => sql`UPDATE features_all SET properties = jsonb_set(properties, '{jumlah}', to_jsonb(${n}::int))
+      WHERE layer_id = (SELECT id FROM layers WHERE slug = 'penduduk-miskin') AND properties->>'kalurahan' = 'Bendungan' AND properties->>'tahun' = '2026'`;
+    await setMiskin(80);
+    expect((await viewer.get(`${API}/stats/timeseries?kecamatan=Pengasih`).expect(200)).body[0]).toMatchObject({ miskin: 80 });
+    await setMiskin(77);
   });
 
   it('kelas kondisi survei DD1 (ruas_kelas, dipakai impor): ambang 20% dari kelas terburuk', async () => {
@@ -338,7 +336,7 @@ describe('search', () => {
 describe('sinkron tahun', () => {
   it('atribut tahun dan Tahun Data selalu sama (Ringkasan membaca atribut)', async () => {
     const f = await editor.post(`${API}/layers/penduduk-miskin/features`)
-      .send({ properties: { kecamatan: 'Wates', kalurahan: 'Bendungan', tahun: 2024, jumlah: 50 }, geometry: WATES, tahunData: 2030 }).expect(201);
+      .send({ properties: { kecamatan: 'Wates', kalurahan: 'Bendungan', tahun: 2024, jumlah: 50 }, geometry: WATES, tahunData: 2020 }).expect(201);
     // INSERT: atribut per baris menang atas Tahun Data unggahan.
     expect(f.body).toMatchObject({ tahunData: 2024, properties: { tahun: 2024 } });
     const a = await editor.patch(`${API}/features/${f.body.id}`).send({ tahunData: 2026 }).expect(200);

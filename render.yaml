@@ -1,0 +1,68 @@
+# Deploy uji gratis di Render (API + web) dengan database Neon. Deploy resmi tetap docker compose (docs/DEPLOY.md).
+# ponytail: paket gratis = API tidur setelah 15 menit dan disk sementara (foto hilang saat restart); pindah ke
+# server Kominfo atau paket berbayar + persistent disk bila dipakai sungguhan.
+services:
+  - type: web
+    name: sipwil-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: docker/api.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: UPLOAD_DIR
+        value: /data/uploads
+      # Jumlah proxy di depan API (rewrite static site + load balancer Render). Cek IP di Log Audit setelah login.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      # Connection string Neon (direct, bukan -pooler), diisi sendiri di dashboard Render.
+      - key: DATABASE_URL
+        sync: false
+
+  - type: web
+    name: sipwil-web
+    runtime: static
+    buildCommand: npm ci -w apps/web && npm run build -w apps/web
+    staticPublishPath: apps/web/dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+    # Sama dengan docker/nginx.conf.
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(self)
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.cartocdn.com; connect-src 'self' https://*.cartocdn.com; worker-src 'self' blob:; child-src blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+    # API dan foto lewat domain yang sama agar cookie sesi (SameSite=Strict) tetap terkirim.
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://sipwil-api.onrender.com/api/*
+      - type: rewrite
+        source: /uploads/*
+        destination: https://sipwil-api.onrender.com/uploads/*
+      - type: rewrite
+        source: /*
+        destination: /index.html

@@ -17,6 +17,7 @@
     "db:migrate": "npm run db:migrate -w apps/api",
     "db:seed": "npm run db:seed -w apps/api",
     "db:admin-password": "npm run db:admin-password -w apps/api",
-    "db:import": "npm run db:import -w apps/api --"
+    "db:import": "npm run db:import -w apps/api --",
+    "deploy:db": "bash scripts/isi-neon.sh"
   }
 }

@@ -7,8 +7,9 @@ export default mergeConfig(
     test: {
       environment: 'jsdom',
       globals: true,
-      setupFiles: ['test/setup.tsx'],
+      setupFiles: ['test/Persiapan.tsx'],
       testTimeout: 30000, // ponytail: 19 worker paralel di laptop lambat; tes login sendirian ~5s
+      maxWorkers: '50%', // ponytail: worker penuh + coverage v8 berebut CPU → tes berat timeout; naikkan bila mesin CI lebih kuat
       coverage: {
         provider: 'v8',
         include: ['src/**/*.{ts,tsx}'],

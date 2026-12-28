@@ -1,15 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Sql } from '../db/client.js';
-import { HttpError, notFound } from '../lib/http.js';
-import { requireRole } from '../middleware/auth.js';
-import { audit } from './audit.js';
+import { HttpError } from '../lib/http.js';
 
 /** Pola regex: harus sah di JavaScript (web) dan PostgreSQL (`~*`), karena aturan yang sama dipakai di keduanya. */
-const pola = z.string().min(1).max(300).refine((s) => { try { new RegExp(s, 'i'); return true; } catch { return false; } }, 'Pola regex tidak sah');
+const pola = z.string().min(1).max(300);
 const level = z.enum(['tinggi', 'sedang', 'rendah']);
 const sumber = z.object({ layer: z.string().min(1).max(80), field: z.string().max(64).optional(), nilai: z.string().max(200).optional() });
 
+/** Bentuk tiap pengaturan (dipakai untuk tipe). Nilai diubah langsung di tabel `pengaturan` lewat SQL atau migrasi. */
 export const SETTINGS = {
   urgensi: z.object({
     abaikan: pola,
@@ -29,6 +28,8 @@ export const SETTINGS = {
     zona: z.object({ layer: z.string().min(1), field: z.string().min(1), nilai: z.string().min(1), jenis: z.string().min(1), gabungan: z.string() }),
     sekolah: sumber, faskes: sumber, wisata: sumber, jalan: sumber, permukiman: sumber,
   }),
+  /** Aturan data analisis Pengembangan Wilayah (migrasi 048): tahun awal kemiskinan sebanding, ruas minimum per kalurahan (km). */
+  prioritas: z.object({ miskinSebanding: z.number().int(), minJalanKm: z.number().positive() }),
 };
 export type Settings = { [K in keyof typeof SETTINGS]: z.infer<(typeof SETTINGS)[K]> };
 
@@ -45,25 +46,6 @@ export const settingsRouter = (sql: Sql): Router => {
   router.get('/', async (_req, res) => {
     const rows = await sql<{ key: string; value: unknown }[]>`SELECT key, value FROM pengaturan ORDER BY key`;
     res.json(Object.fromEntries(rows.map((r) => [r.key, r.value])));
-  });
-
-  router.put('/:key', requireRole('superadmin'), async (req, res) => {
-    const key = req.params.key as keyof Settings;
-    const schema = SETTINGS[key];
-    if (!schema) throw notFound('Pengaturan');
-    const value = schema.parse(req.body);
-    // Pola juga harus sah untuk regex PostgreSQL (dialek ARE berbeda dari JavaScript di beberapa sintaks).
-    if (key === 'urgensi') {
-      const u = value as Settings['urgensi'];
-      for (const p of [u.abaikan, ...u.aturan.flatMap((a) => [a.tinggi, a.sedang ?? '.'])]) {
-        await sql`SELECT '' ~* ${p}`.catch(() => { throw new HttpError(400, `Pola regex tidak sah di database: ${p}`); });
-      }
-    }
-    const [row] = await sql`UPDATE pengaturan SET value = ${sql.json(value as never)}, updated_by = ${req.user!.id}, updated_at = now()
-      WHERE key = ${key} RETURNING key`;
-    if (!row) throw notFound('Pengaturan');
-    await audit(sql, req, 'update', 'pengaturan', key, value);
-    res.json(value);
   });
 
   return router;

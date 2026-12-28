@@ -32,7 +32,7 @@ Aturan: angka primary harus terbaca dalam 5 detik tanpa interaksi. Semua yang bu
 ```
 /              Ringkasan (eksekutif)
 /peta          Peta multi-layer
-/analisis      Gap: indeks prioritas & overlay (PRD 5.4, v1.3)
+/prioritas     Ada: indeks prioritas kalurahan, Klassen, LISA (PRD 5.4)
 /data/:slug    Tabel + CRUD per layer
 /pengguna      superadmin
 /log           editor, superadmin
@@ -67,13 +67,13 @@ Modul tematik (Jalan, Bencana, Wisata, Pertanian) **tidak** dibuat sebagai halam
 
 | Bagian | Implementasi | Catatan |
 |---|---|---|
-| Header | `components/layout/AppShell.tsx`, `GlobalSearch.tsx` (Ctrl/⌘+K sudah terpasang), `PrefControls.tsx` (bahasa, tema) | **Gap:** ikon notifikasi, diisi alert (bagian E) |
-| Filter global | `KecamatanSelect`, `YearSelect` di `PageHeader`; state `kec`/`tahun` di URL (`lib/year-range.ts`) | `YearRange` di panel tren sengaja lokal. Subtitle panel menyebut rentangnya agar pengguna tahu dua kontrol waktu itu terpisah |
-| KPI | `features/overview/widgets.tsx#Kpi`, grid `lg:grid-cols-12`, tiap KPI `lg:col-span-3` | 4 KPI. KPI ke-5/6 (kalurahan risiko tinggi, luas pertanian) hanya ditambah bila diminta pimpinan |
+| Header | `components/layout/KerangkaAplikasi.tsx`, `PencarianGlobal.tsx` (Ctrl/⌘+K sudah terpasang), `KontrolPreferensi.tsx` (bahasa, tema) | **Gap:** ikon notifikasi, diisi alert (bagian E) |
+| Filter global | `KecamatanSelect`, `YearSelect` di `PageHeader`; state `kec`/`tahun` di URL (`lib/RentangTahun.ts`) | `YearRange` di panel tren sengaja lokal. Subtitle panel menyebut rentangnya agar pengguna tahu dua kontrol waktu itu terpisah |
+| KPI | `features/overview/Widget.tsx#Kpi`, grid `lg:grid-cols-12`, tiap KPI `lg:col-span-3` | 4 KPI. KPI ke-5/6 (kalurahan risiko tinggi, luas pertanian) hanya ditambah bila diminta pimpinan |
 | Visual utama | `MiniMap` (8 kolom) di Ringkasan; `PetaPage` layar penuh | Klik fitur di peta mini membuka `/peta?f=…` dengan popup |
 | Panel analitik | `Panel` + `HazardCard`, `RoadOverview`, `Kesesuaian`, `TimeSeries` | Pola sama: judul, satu angka sorot, satu pembanding, rincian |
-| Sidebar | `components/layout/Sidebar.tsx`: penuh, ringkas 80px, drawer mobile | |
-| Footer | `AppShell.tsx`: © saja. Sumber per layer tampil di popup fitur Peta (`layer.sumber`) | Diputuskan 2026-11-15: footer tanpa sumber/disclaimer |
+| Sidebar | `components/layout/BilahSamping.tsx`: penuh, ringkas 80px, drawer mobile | |
+| Footer | `KerangkaAplikasi.tsx`: © saja. Sumber per layer tampil di popup fitur Peta (`layer.sumber`) | Diputuskan 2026-11-15: footer tanpa sumber/disclaimer |
 
 ---
 
@@ -144,16 +144,16 @@ Grid 4pt: 4, 8, 12, 16, 24, 32.
 | Komponen | Implementasi | Status |
 |---|---|---|
 | Card / panel | `components/common/Panel.tsx`, utility `card-surface`, `card-lift` | Ada |
-| KPI tile | `features/overview/widgets.tsx#Kpi` | Ada |
+| KPI tile | `features/overview/Widget.tsx#Kpi` | Ada |
 | Filter | `KecamatanSelect`, `YearSelect`, `YearRange` | Ada |
-| Filter chip (filter aktif, bisa dihapus) | `components/common/FilterChip.tsx`; dipakai di Ringkasan untuk kelas jalan yang disembunyikan | Ada |
-| Legend peta | `features/peta/PetaPage.tsx#Legend`, `LegendSymbol` | Ada, belum di-export |
-| Tabel | HeroUI `Table` (`.table-root`), `components/common/Pagination.tsx` | Ada |
-| Tooltip | `components/common/Tip.tsx`, `components/map/MapOverlays.tsx#HoverTip` | Ada |
-| Empty state | `widgets.tsx#Empty`: "belum ada data" berbeda dari 0, ajakan unggah hanya untuk editor | Ada |
-| Loading skeleton | utility `skeleton`, `components/common/Loading.tsx` | Ada |
-| Error state | `Empty` dengan `retry`, `ErrorAlert`, `ErrorBoundary`, `features/errors/ErrorPage.tsx` | Ada |
-| Badge urgensi | `components/common/UrgencyBadge.tsx` | Ada |
+| Filter chip (filter aktif, bisa dihapus) | `components/common/ChipSaring.tsx`; dipakai di Ringkasan untuk kelas jalan yang disembunyikan | Ada |
+| Legend peta | `features/peta/HalamanPeta.tsx#Legend`, `LegendSymbol` | Ada, belum di-export |
+| Tabel | HeroUI `Table` (`.table-root`), `components/common/Paginasi.tsx` | Ada |
+| Tooltip | `components/common/Petunjuk.tsx`, `components/map/LapisanPeta.tsx#HoverTip` | Ada |
+| Empty state | `Widget.tsx#Empty`: "belum ada data" berbeda dari 0, ajakan unggah hanya untuk editor | Ada |
+| Loading skeleton | utility `skeleton`, `components/common/Memuat.tsx` | Ada |
+| Error state | `Empty` dengan `retry`, `ErrorAlert`, `ErrorBoundary`, `features/errors/HalamanGalat.tsx` | Ada |
+| Badge urgensi | `components/common/LencanaUrgensi.tsx` | Ada |
 
 ### Ikon
 
@@ -286,8 +286,8 @@ Struktur di [README.md](../README.md) dipertahankan. File baru hanya dibuat keti
 ```
 apps/web/src/
   components/map/Legend.tsx            Gap: pindahkan Legend + LegendSymbol dari PetaPage agar bisa dipakai ulang
-  features/overview/insights.tsx       Gap: InsightCard + template kalimat
-  features/analisis/AnalisisPage.tsx   v1.3
+  features/overview/Wawasan.tsx       Gap: InsightCard + template kalimat
+  features/prioritas/                  Ada (metode: docs/KAMUS-INDIKATOR.md)
 apps/api/src/modules/stats.ts          Gap: GET /stats/insights, GET /stats/overlay (v1.3)
 ```
 
@@ -371,7 +371,7 @@ import { KULON_PROGO_CENTER } from '@/lib/layer-style';
 </Card>
 ```
 
-`components/ui/map.tsx` adalah hasil generate mapcn; jangan diedit manual.
+`components/ui/PetaDasar.tsx` adalah hasil generate mapcn; jangan diedit manual.
 
 ### 3. Panel filter
 
@@ -390,7 +390,7 @@ import { KULON_PROGO_CENTER } from '@/lib/layer-style';
 `FilterChip` (sudah ada, label tombol hapus lewat i18n `common.removeFilter`):
 
 ```tsx
-// components/common/FilterChip.tsx
+// components/common/ChipSaring.tsx
 import { Xmark } from '@gravity-ui/icons';
 
 export function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
@@ -443,7 +443,7 @@ Angka rata kanan dengan `tabular-nums` agar digit sejajar. Warna merah hanya unt
 
 ### 5. Legend peta
 
-Pakai `Legend` yang sudah ada di `PetaPage.tsx` (perlu di-export atau dipindah ke `components/map/Legend.tsx`, lihat bagian I):
+Pakai `Legend` yang sudah ada di `HalamanPeta.tsx` (perlu di-export atau dipindah ke `components/map/Legend.tsx`, lihat bagian I):
 
 ```tsx
 <Legend
@@ -473,7 +473,7 @@ Setiap kelas adalah checkbox `sr-only` di dalam `<label>`, sehingga bisa diklik,
 - [ ] Semua kontrol bisa dioperasikan keyboard, fokus terlihat, urutan tab logis
 - [ ] `prefers-reduced-motion` dihormati
 - [ ] Lebar 360px: tanpa scroll horizontal, bottom sheet peta berfungsi
-- [ ] Teks ID dan EN lengkap (`lib/i18n.ts`)
+- [ ] Teks ID dan EN lengkap (`lib/Terjemahan.ts`)
 
 **Perilaku**
 - [ ] `kec`/`tahun` di URL; reload dan tautan yang dibagikan memulihkan tampilan yang sama

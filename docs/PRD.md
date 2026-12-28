@@ -84,11 +84,11 @@ Format rinci dan aturan atribut ada di [DATA-GUIDE.md](DATA-GUIDE.md).
 
 ### 5.4 Analisis pengembangan wilayah
 
-> **Status: belum diimplementasi** (endpoint `/stats/overlay` dan halaman analisis belum ada). Dijadwalkan ulang ke v1.3.
+> **Status: terimplementasi** di menu `/prioritas` (definisi lengkap: [KAMUS-INDIKATOR.md](KAMUS-INDIKATOR.md)). Analisis overlay bebas (`/stats/overlay`) tidak dibuat; irisan bahaya × aset sudah dicakup kartu Keterpaparan (`/stats/exposure`).
 
-- Indeks prioritas intervensi 0–100 per kecamatan dari enam indikator: jalan rusak, luas risiko bencana tinggi, permukiman di zona risiko tinggi, pertanian di zona rawan, PJU mati, dan kekurangan utilitas (kepadatan relatif).
-- Tumpang-tindih (overlay) dihitung PostGIS lewat `GET /api/v1/stats/overlay`.
-- Bobot indikator bisa diubah (0–5) untuk menguji skenario; peta tematik kecamatan, peringkat, rincian, dan rekomendasi berbasis aturan ikut berubah.
+- Indeks prioritas 0–100 per **kalurahan** dari empat indikator: jiwa miskin, % jalan kabupaten tidak mantap, kepadatan bahaya Tinggi, dan jarak ke faskes.
+- Bobot baku setara; empat skenario 40/20/20/20 untuk uji sensitivitas. Slider bobot bebas sengaja tidak disediakan (bobot tanpa dasar tidak dianjurkan OECD & JRC, 2008).
+- Peta tematik, peringkat, tipologi Klassen, klaster LISA, matriks permasalahan, dan profil kalurahan ikut berubah mengikuti tahun dan skenario.
 - Ekspor hasil ke CSV.
 - **Diterima bila:** angka indikator bisa ditelusuri ke data sumber (ditampilkan di rincian) dan hasil disebut indikatif, bukan penetapan resmi.
 

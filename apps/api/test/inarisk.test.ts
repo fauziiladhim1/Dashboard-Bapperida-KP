@@ -7,7 +7,7 @@ import { sql } from './helpers.js';
 describe('zona bahaya InaRISK', () => {
   it('kelas indeks; piksel tanpa data jadi -1, indeks dijepit ke 1', () => {
     expect([kelasOf(0.1), kelasOf(0.5), kelasOf(0.9)]).toEqual(['Rendah', 'Sedang', 'Tinggi']);
-    expect(toRows([0.2, Number.NaN, 1.4, -9999], 2, 2)).toEqual([[0.2, -1], [1, -1]]);
+    expect(toRows([0.2, Number.NaN, 1.4, -9999, 0, 0.01], 2, 3)).toEqual([[0.2, -1], [1, -1], [-1, 0.01]]);
   });
 
   it('raster -> poligon per kelas, dipotong per kalurahan; nodata dilewati', async () => {

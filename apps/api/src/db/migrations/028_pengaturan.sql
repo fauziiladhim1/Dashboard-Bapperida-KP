@@ -1,5 +1,5 @@
 -- Pengaturan aplikasi yang bisa diubah setelah deploy (tanpa ubah kode): aturan urgensi, opsi keputusan, dan definisi
--- kartu keterpaparan bahaya. Satu baris per kunci; nilai = jsonb. Diubah superadmin lewat PUT /api/v1/settings/:key.
+-- kartu keterpaparan bahaya. Satu baris per kunci; nilai = jsonb. Diubah lewat SQL atau migrasi baru (tidak ada endpoint ubah).
 CREATE TABLE pengaturan (
   key         text PRIMARY KEY,
   value       jsonb NOT NULL,

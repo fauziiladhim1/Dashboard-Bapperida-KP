@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js';
 import { createDb, type Sql } from '../src/db/client.js';
 import { writeArrayBuffer } from 'geotiff';
 import { run } from '../src/db/inarisk.js';
+import { kawasanRows } from '../src/modules/stats.js';
 import { parseLpju, parseRuasSk } from '../src/db/parse.js';
 import { API, createUser, env, loginAs, PASSWORD, sql, WATES } from './helpers.js';
 
@@ -59,9 +60,32 @@ describe('stats & tabel ruas: cabang filter', () => {
     expect(noWhere.some((r: { key: string }) => r.key === 'G1')).toBe(true);
     const clipped = (await viewer.get(`${API}/stats/layers/pju?by=nama&sum=daya_watt&kecamatan=Wates`).expect(200)).body;
     expect(clipped.find((r: { key: string }) => r.key === 'G1').value).toBe(60);
-    const batas = await viewer.get(`${API}/stats/batas-kabupaten`).expect(200);
-    expect(batas.headers['cache-control']).toContain('max-age=86400');
-    expect(['Polygon', 'MultiPolygon']).toContain(batas.body.type);
+    const prio = await viewer.get(`${API}/stats/prioritas`).expect(200);
+    expect(prio.headers['cache-control']).toBe('private, no-cache');
+    expect(prio.body.type).toBe('FeatureCollection');
+    expect(prio.body.sumber).toContain('batas-administrasi');
+    expect(prio.body.features[0].properties).toMatchObject({ kalurahan: expect.any(String), kecamatan: expect.any(String), miskin: expect.any(Object), tetangga: expect.any(Array), fasilitas: expect.any(Object) });
+    expect(prio.body.features[0].properties).toHaveProperty('sekolahKm');
+  });
+
+  it('kawasan strategis: overlay per kawasan + pembanding kabupaten, cache per versi data', async () => {
+    await editor.post(`${API}/layers/kawasan-strategis/features`).send({ properties: { nama: 'G1', jenis: 'SRS' }, geometry: WATES }).expect(201);
+    const res = await viewer.get(`${API}/stats/kawasan`).expect(200);
+    expect(res.headers['cache-control']).toBe('private, no-cache');
+    expect(res.body.sumber).toContain('kawasan-strategis');
+    expect(res.body.kabupaten).toHaveProperty('luasHa');
+    const g1 = res.body.kawasan.features.find((f: { properties: { nama: string } }) => f.properties.nama === 'G1');
+    expect(g1.properties).toMatchObject({ grup: 'kawasan-strategis', tutupan: expect.any(Object), tinggi: expect.any(Object), kalurahan: expect.any(Array), fasilitas: expect.any(Object), jalan: expect.any(Object) });
+    // Data tidak berubah: jawaban kedua dari cache (objek yang sama).
+    expect((await viewer.get(`${API}/stats/kawasan`).expect(200)).body).toEqual(res.body);
+  });
+
+  it('kawasan strategis: perhitungan gagal tidak disimpan, panggilan berikutnya mencoba lagi', async () => {
+    const begin = vi.fn(() => Promise.reject(new Error('putus')));
+    const fake = Object.assign(async () => [{ v: null }], { begin }) as unknown as Sql;
+    await expect(kawasanRows(fake)).rejects.toThrow('putus');
+    await expect(kawasanRows(fake)).rejects.toThrow('putus');
+    expect(begin).toHaveBeenCalledTimes(2);
   });
 
   it('ruas SK tanpa tahun (survei terakhir); tabel ruas lama tidak ada lagi', async () => {

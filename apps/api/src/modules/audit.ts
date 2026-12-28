@@ -11,7 +11,7 @@ export const audit = (sql: Sql, req: Request, action: string, entity: string, en
 
 /** Nama tampilan fitur dari atributnya (urutan: nama, nama ruas, nama RBI, geosite, kawasan, kalurahan). */
 // ponytail: ekspresi SQL dirakit dari daftar kunci tetap di kode (bukan input pengguna), jadi aman lewat sql.unsafe.
-const NAME = (sql: Sql, p: string) => sql.unsafe(`coalesce(${['nama', 'nama_ruas', 'NAMOBJ', 'geosite', 'kawasan', 'kalurahan'].map((k) => `${p}->>'${k}'`).join(', ')})`);
+const NAME = (sql: Sql, p: string) => sql.unsafe(`coalesce(${['nama', 'nama_ruas', 'judul', 'NAMOBJ', 'geosite', 'kawasan', 'kalurahan'].map((k) => `${p}->>'${k}'`).join(', ')})`);
 
 /** Rentang tanggal inklusif (YYYY-MM-DD, kalender WIB), keduanya opsional. */
 const auditQuery = pageQuery.extend({ from: z.iso.date().optional(), to: z.iso.date().optional() });
@@ -25,6 +25,8 @@ export const auditRouter = (sql: Sql): Router =>
              -- dari isi log), layer, akun, KPI. Label field layer dipakai untuk menamai atribut yang berubah.
              coalesce(fe.name, ${NAME(sql, 'a.detail')}, ${NAME(sql, "a.detail->'after'")}, ly.name, tu.name, k.label) AS target,
              coalesce(fe.layer, bl.name) AS layer, fe.labels,
+             -- Fitur sudah dihapus permanen: entri lamanya tidak bisa dikembalikan lagi (tombol disembunyikan).
+             (a.entity = 'feature' AND a.entity_id ~ '^[0-9]+$' AND fe.layer IS NULL) AS gone,
              count(*) OVER () AS total
       FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id
       LEFT JOIN LATERAL (

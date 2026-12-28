@@ -28,8 +28,8 @@ const OUT = path.resolve(import.meta.dirname, '../.lighthouse');
 
 // Batas = hasil audit tahap 1–4 dikurangi margin derau antar-run (±6 poin). Naikkan bila skor membaik, jangan turunkan
 // tanpa alasan. A11y/BP/SEO wajib 100 di semua halaman. Peta: MapLibre (GIS) sengaja tidak dipangkas demi skor.
-const PERF = { login: 0.95, ringkasan: 0.88, peta: 0.6, data: 0.92, pengguna: 0.92, log: 0.92, akun: 0.93 };
-const ALL = { login: '/login', ringkasan: '/', peta: '/peta', data: '/data/jalan-kabupaten', pengguna: '/pengguna', log: '/log', akun: '/akun' };
+const PERF = { login: 0.95, ringkasan: 0.88, peta: 0.6, prioritas: 0.66, data: 0.92, pengguna: 0.92, log: 0.92, akun: 0.93 };
+const ALL = { login: '/login', ringkasan: '/', peta: '/peta', prioritas: '/prioritas', data: '/data/jalan-kabupaten', pengguna: '/pengguna', log: '/log', akun: '/akun' };
 // Argumen opsional: nama halaman yang diaudit (mis. `-- peta data`); tanpa argumen semua halaman.
 const only = process.argv.slice(2);
 const PAGES = only.length ? Object.fromEntries(Object.entries(ALL).filter(([k]) => only.includes(k))) : ALL;

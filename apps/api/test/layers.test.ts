@@ -18,7 +18,7 @@ describe('db', () => {
     await sql`DROP DATABASE IF EXISTS sipwil_migrate_test`;
     await sql`CREATE DATABASE sipwil_migrate_test`;
     const fresh = createDb(env.DATABASE_URL.replace(/\/\w+$/, '/sipwil_migrate_test'), 1);
-    expect(await migrate(fresh)).toEqual(['001_init.sql', '002_tabular.sql', '003_media_meta.sql', '004_password_changed.sql', '005_feature_measures.sql', '006_kemiskinan_layer.sql', '007_kemiskinan_satu_layer.sql', '008_titik_tanpa_status.sql', '009_sumber_pariwisata.sql', '010_hapus_kawasan_pariwisata.sql', '011_jalan_kabupaten.sql', '012_ruas_kondisi.sql', '013_jalan_snap.sql', '014_hapus_rbi_status_tanah.sql', '015_tahun_data.sql', '016_zona_bahaya.sql', '017_taxiway.sql', '018_sync_tahun.sql', '019_kpi.sql', '020_bersih_data.sql', '021_kpi_chart.sql', '022_hapus_nip.sql', '023_ringkasan_layout.sql', '024_kpi_agregasi.sql', '025_soft_delete.sql', '026_tampilan_awal_dan_huruf.sql', '027_analyze_statistik.sql', '028_pengaturan.sql', '029_pengaturan_selesai.sql', '030_kpi_grafik_kedua.sql', '031_kpi_chart_panel.sql', '032_kondisi_manual.sql', '033_ruas_nomor.sql', '034_wilayah_srs_geopark.sql', '035_ruas_props_indeks.sql', '036_tutupan_duplikat.sql', '037_layer_metadata.sql', '038_updated_at_otomatis.sql', '039_kumuh_titik.sql', '040_ruas_ke_layer.sql', '041_inarisk_cache.sql', '042_hapus_km_kondisi.sql', '043_hapus_tahun_survei.sql', '044_audit_data.sql']);
+    expect(await migrate(fresh)).toEqual(['001_init.sql', '002_tabular.sql', '003_media_meta.sql', '004_password_changed.sql', '005_feature_measures.sql', '006_kemiskinan_layer.sql', '007_kemiskinan_satu_layer.sql', '008_titik_tanpa_status.sql', '009_sumber_pariwisata.sql', '010_hapus_kawasan_pariwisata.sql', '011_jalan_kabupaten.sql', '012_ruas_kondisi.sql', '013_jalan_snap.sql', '014_hapus_rbi_status_tanah.sql', '015_tahun_data.sql', '016_zona_bahaya.sql', '017_taxiway.sql', '018_sync_tahun.sql', '019_kpi.sql', '020_bersih_data.sql', '021_kpi_chart.sql', '022_hapus_nip.sql', '023_ringkasan_layout.sql', '024_kpi_agregasi.sql', '025_soft_delete.sql', '026_tampilan_awal_dan_huruf.sql', '027_analyze_statistik.sql', '028_pengaturan.sql', '029_pengaturan_selesai.sql', '030_kpi_grafik_kedua.sql', '031_kpi_chart_panel.sql', '032_kondisi_manual.sql', '033_ruas_nomor.sql', '034_wilayah_srs_geopark.sql', '035_ruas_props_indeks.sql', '036_tutupan_duplikat.sql', '037_layer_metadata.sql', '038_updated_at_otomatis.sql', '039_kumuh_titik.sql', '040_ruas_ke_layer.sql', '041_inarisk_cache.sql', '042_hapus_km_kondisi.sql', '043_hapus_tahun_survei.sql', '044_audit_data.sql', '045_kumuh_angka.sql', '046_inarisk_nodata.sql', '047_buang_data_ganda.sql', '048_pengaturan_prioritas.sql', '049_trigger_tahan_restore.sql']);
     await fresh.end();
     await sql`DROP DATABASE sipwil_migrate_test`;
   });
@@ -57,8 +57,6 @@ describe('layers', () => {
     const pertanian = res.body.find((l: { slug: string }) => l.slug === 'kawasan-pertanian');
     expect(pertanian).toMatchObject({ featureCount: expect.any(Number), filter: { field: 'kelas' } });
     expect(pertanian.sourceLayerId).toBeTypeOf('number');
-    await agent.get(`${API}/layers/pju`).expect(200);
-    await agent.get(`${API}/layers/tidak-ada`).expect(404);
   });
 
   it('viewer tidak boleh membuat layer', async () => {

@@ -10,7 +10,7 @@ import shp from 'shpjs';
 import { z } from 'zod';
 import type { Sql } from '../db/client.js';
 import { HttpError, notFound } from '../lib/http.js';
-import { baseGeomType, geometrySchema, idParam } from '../lib/schemas.js';
+import { baseGeomType, geometrySchema, idParam, tahunSchema } from '../lib/schemas.js';
 import { EDITORS, requireRole } from '../middleware/auth.js';
 import { removeFiles, takeMedia } from '../lib/media.js';
 import { audit } from './audit.js';
@@ -288,7 +288,7 @@ const uploadQuery = z.object({
   mode: z.enum(['append', 'replace']).default('append'),
   dryRun: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   /** Tahun keadaan data semua fitur unggahan; kosong = tahun berjalan. */
-  tahun: z.coerce.number().int().min(1900).max(2100).optional(),
+  tahun: z.coerce.number().pipe(tahunSchema).optional(),
   /** JSON `{field layer: kolom berkas}`; kosong = atribut berkas disimpan apa adanya. */
   map: z.string().max(4000).optional().transform((s, ctx) => {
     if (!s) return undefined;
